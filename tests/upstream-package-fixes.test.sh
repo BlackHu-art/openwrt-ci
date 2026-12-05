@@ -25,6 +25,8 @@ define Download/nginx-mod-njs
   SOURCE_VERSION:=c5a29a7af8894ee1ec44ebda71ef0ea1f2a31af6
 endef
 EOF
+mkdir -p "$fixture_root/net/nginx/patches/nginx-mod-njs"
+printf 'upstream njs GCC 15 fixes\n' > "$fixture_root/net/nginx/patches/nginx-mod-njs/001-gcc-15.patch"
 printf 'lucky fixture\n' > "$fixture_root/lucky/Makefile"
 printf 'lucky LuCI fixture\n' > "$fixture_root/luci-app-lucky/Makefile"
 for app in frpc frps; do
@@ -153,9 +155,8 @@ run_sdk_case() (
     *) assert_frp_dependencies "$build_root" frpc frps ;;
   esac
   if [ "$selection" = nginx ]; then
-    local patch_dir="$build_root/feeds/packages/net/nginx/patches/nginx-mod-njs"
-    [ -s "$patch_dir/105-gcc-15.patch" ] && [ -s "$patch_dir/106-annotate-short-strings.patch" ] ||
-      fail 'SDK nginx checkout did not receive both GCC 15 njs patches'
+    diff -r "$fixture_root/net/nginx" "$build_root/feeds/packages/net/nginx" ||
+      fail 'SDK nginx checkout modified the upstream recipe or patch series'
   fi
   printf 'PASS SDK %s\n' "$selection"
 )
