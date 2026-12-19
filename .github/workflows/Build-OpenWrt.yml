@@ -171,7 +171,7 @@ jobs:
       id: variables
       env:
         ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
-        CUSTOMIZATION_HASH: ${{ hashFiles('scripts/Roc-script.sh', 'configs/General.config', inputs.config_file) }}
+        CUSTOMIZATION_HASH: ${{ hashFiles('scripts/Roc-script.sh', 'scripts/source-retry.sh', 'configs/General.config', inputs.config_file) }}
         REPO_URL: ${{ inputs.repo_url }}
         REPO_BRANCH: ${{ inputs.repo_branch }}
         CONFIG_FILE: ${{ inputs.config_file }}
@@ -238,7 +238,8 @@ jobs:
     - name: Update Feeds(更新feeds)
       run: |
         cd "$OPENWRT_PATH"
-        ./scripts/feeds update -a
+        source "$GITHUB_WORKSPACE/scripts/source-retry.sh"
+        update_feeds_with_retry
 
     - name: Load Custom Configuration(加载自定义配置)
       env:

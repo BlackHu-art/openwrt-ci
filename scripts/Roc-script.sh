@@ -1,18 +1,12 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/source-retry.sh"
+
 WORKSPACE="${GITHUB_WORKSPACE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 DEVICE_CONFIG_FILE="${1:-${CONFIG_FILE:-}}"
 GENERAL_CONFIG_FILE="${2:-${GENERAL_CONFIG_FILE:-configs/General.config}}"
-GIT_CLONE_RETRY_COUNT="${GIT_CLONE_RETRY_COUNT:-3}"
 THIRD_PARTY_SOURCES_FILE="${THIRD_PARTY_SOURCES_FILE:-$PWD/third-party-sources.txt}"
-
-case "$GIT_CLONE_RETRY_COUNT" in
-  '' | *[!0-9]* | 0)
-    echo "Error: GIT_CLONE_RETRY_COUNT must be a positive integer" >&2
-    exit 1
-    ;;
-esac
 
 resolve_config_file() {
   local config_file="$1"
@@ -82,27 +76,6 @@ package_enabled() {
   return 1
 }
 
-clone_with_retry() {
-  local target_dir="$1"
-  local attempt
-  shift
-
-  for ((attempt = 1; attempt <= GIT_CLONE_RETRY_COUNT; attempt++)); do
-    rm -rf "$target_dir"
-    if git clone "$@" "$target_dir"; then
-      return 0
-    fi
-
-    if [ "$attempt" -lt "$GIT_CLONE_RETRY_COUNT" ]; then
-      echo "Git clone failed; retrying ($((attempt + 1))/$GIT_CLONE_RETRY_COUNT): ${*: -1}" >&2
-      sleep $((attempt * 2))
-    fi
-  done
-
-  echo "Error: git clone failed after $GIT_CLONE_RETRY_COUNT attempts: ${*: -1}" >&2
-  return 1
-}
-
 record_git_revision() {
   local repo_url="$1"
   local branch="$2"
@@ -120,12 +93,7 @@ clone_repository() {
   local branch="$2"
   local target_dir="$3"
 
-  clone_with_retry "$target_dir" \
-    --depth=1 \
-    --no-tags \
-    --branch "$branch" \
-    --single-branch \
-    "$repo_url"
+  clone_with_retry "$target_dir" "$repo_url" "$branch" || return 1
   record_git_revision "$repo_url" "$branch" "$target_dir"
 }
 
@@ -169,18 +137,7 @@ git_sparse_clone() {
   shift 2
 
   repodir="$(basename "${repourl%.git}")"
-  clone_with_retry "$repodir" \
-    --depth=1 \
-    --no-tags \
-    --branch "$branch" \
-    --single-branch \
-    --filter=blob:none \
-    --sparse \
-    "$repourl"
-  (
-    cd "$repodir"
-    git sparse-checkout set "$@"
-  )
+  clone_with_retry "$repodir" "$repourl" "$branch" "$@" || return 1
   record_git_revision "$repourl" "$branch" "$repodir"
 
   for sparse_path in "$@"; do
@@ -246,7 +203,6 @@ if [ "${#frp_luci_paths[@]}" -gt 0 ]; then
   git_sparse_clone frp https://github.com/laipeng668/luci "${frp_luci_paths[@]}"
   for frp_luci_path in "${frp_luci_paths[@]}"; do
     mv "package/$(basename "$frp_luci_path")" "feeds/luci/$frp_luci_path"
-    sed -i '/^LUCI_EXTRA_DEPENDS:=/d' "feeds/luci/$frp_luci_path/Makefile"
   done
 fi
 

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/source-retry.sh"
+
 PACKAGES_REPO="${PACKAGES_REPO:-https://github.com/laipeng668/packages}"
 GOLANG_REF="${GOLANG_REF:-master}"
 FRP_REF="${FRP_REF:-frp-binary}"
@@ -759,21 +761,7 @@ git_sparse_clone() {
   shift 3
 
   repodir="$SPARSE_ROOT/$(basename "${repourl%.git}")-${branch//\//-}"
-  rm -rf "$repodir"
-  git clone \
-    --depth=1 \
-    --no-tags \
-    -b "$branch" \
-    --single-branch \
-    --filter=blob:none \
-    --sparse \
-    "$repourl" \
-    "$repodir"
-
-  (
-    cd "$repodir"
-    git sparse-checkout set "$@"
-  )
+  clone_with_retry "$repodir" "$repourl" "$branch" "$@" || return 1
   record_git_checkout "$(basename "${repourl%.git}")-$branch" "$repourl" "$branch" "$repodir"
 
   for sparse_path in "$@"; do
@@ -803,15 +791,7 @@ git_clone_package_repo() {
   local makefile_path
   shift 3
 
-  rm -rf "$target_path"
-  git clone \
-    --depth=1 \
-    --no-tags \
-    --branch "$ref" \
-    --single-branch \
-    "$repourl" \
-    "$target_path"
-
+  clone_with_retry "$target_path" "$repourl" "$ref" || return 1
   record_git_checkout "$(basename "${repourl%.git}")" "$repourl" "$ref" "$target_path"
 
   for makefile_path in "$@"; do
@@ -849,9 +829,6 @@ load_custom_packages() {
     git_sparse_clone "$FRP_LUCI_REF" "$LUCI_REPO" feeds/luci \
       applications/luci-app-frpc \
       applications/luci-app-frps
-    sed -i '/^LUCI_EXTRA_DEPENDS:=/d' \
-      "$SDK_ROOT/feeds/luci/applications/luci-app-frpc/Makefile" \
-      "$SDK_ROOT/feeds/luci/applications/luci-app-frps/Makefile"
   fi
 
   selection_in nginx && git_sparse_clone "$NGINX_REF" "$PACKAGES_REPO" feeds/packages net/nginx
@@ -1641,7 +1618,7 @@ extract_sdk "$RESOLVED_SDK_URL"
 
 log "Update SDK feeds"
 cd "$SDK_ROOT"
-./scripts/feeds update -a
+update_feeds_with_retry
 record_feed_revisions
 
 log "Load custom packages"

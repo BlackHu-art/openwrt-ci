@@ -45,6 +45,10 @@ case "${1:-}" in
     ;;
   clone)
     destination="${!#}"
+    if [ -e "$destination/incomplete" ]; then
+      echo "Reused a partial checkout" >&2
+      exit 1
+    fi
     mkdir -p "$destination"
     if [[ "$destination" == */luci-app-athena-led ]]; then
       mkdir -p "$destination/root/etc/init.d" "$destination/root/usr/sbin"
@@ -53,6 +57,11 @@ case "${1:-}" in
     fi
     ;;
   sparse-checkout)
+    if [ ! -f "$TEST_ROOT/checkout-failed" ]; then
+      touch "$TEST_ROOT/checkout-failed" incomplete
+      echo "fatal: could not fetch from promisor remote" >&2
+      exit 128
+    fi
     shift 2
     for path in "$@"; do
       mkdir -p "$path"
@@ -66,11 +75,13 @@ esac
 EOF
 chmod +x "$fake_bin/git"
 
-cp "$repo_root/scripts/Roc-script.sh" "$openwrt_root/Roc-script.sh"
 (
   cd "$openwrt_root"
-  PATH="$fake_bin:$PATH" bash ./Roc-script.sh .config .config
+  TEST_ROOT="$test_root" PATH="$fake_bin:$PATH" bash "$repo_root/scripts/Roc-script.sh" .config .config
 )
+[ -f "$test_root/checkout-failed" ]
+[ -d "$openwrt_root/feeds/packages/lang/golang" ]
+[ "$(wc -l < "$openwrt_root/third-party-sources.txt")" -eq 2 ]
 
 for package_name in aria2 ariang; do
   if [[ ! -f "$openwrt_root/feeds/packages/net/$package_name/.built-in" ]]; then

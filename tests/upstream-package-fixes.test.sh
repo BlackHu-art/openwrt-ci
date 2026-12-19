@@ -30,7 +30,7 @@ printf 'upstream njs GCC 15 fixes\n' > "$fixture_root/net/nginx/patches/nginx-mo
 printf 'lucky fixture\n' > "$fixture_root/lucky/Makefile"
 printf 'lucky LuCI fixture\n' > "$fixture_root/luci-app-lucky/Makefile"
 for app in frpc frps; do
-  printf 'LUCI_EXTRA_DEPENDS:= +%s (>=9.9.9)\nLUCI_DEPENDS:=+%s\n' "$app" "$app" \
+  printf 'LUCI_EXTRA_DEPENDS:= +helper\nLUCI_DEPENDS:=+luci-base +%s\n' "$app" \
     > "$fixture_root/applications/luci-app-$app/Makefile"
 done
 git init -q -b master "$fixture_root"
@@ -73,11 +73,8 @@ assert_frp_dependencies() {
   local app
   for app in "$@"; do
     local makefile="$build_root/feeds/luci/applications/luci-app-$app/Makefile"
-    if grep -q '^LUCI_EXTRA_DEPENDS:=' "$makefile"; then
-      fail "$build_root: $app retained an incompatible version constraint"
-    fi
-    grep -Fxq "LUCI_DEPENDS:=+$app" "$makefile" ||
-      fail "$build_root: $app lost its regular package dependency"
+    cmp "$fixture_root/applications/luci-app-$app/Makefile" "$makefile" ||
+      fail "$build_root: luci-app-$app dependencies were modified"
   done
 }
 
