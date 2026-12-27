@@ -42,7 +42,7 @@ mkdir -p "$firmware"/{package/base-files/files/bin,scripts,feeds/packages/lang,f
 git init -q "$firmware/feeds/packages"
 status_dir="$firmware/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include"
 mkdir -p "$status_dir"
-printf "hostname='OpenWrt'\n192.168.1.1\n" > "$firmware/package/base-files/files/bin/config_generate"
+printf "hostname='OpenWrt'\nlan) ipad=\${ipaddr:-\"192.168.1.1\"} ;;\n" > "$firmware/package/base-files/files/bin/config_generate"
 printf '%s\n' "_('Firmware Version'), (L.isObject(boardinfo.release) ? boardinfo.release.description + ' / ' : '') + (luciversion || '')," > "$status_dir/10_system.js"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$firmware/scripts/feeds"
 chmod +x "$firmware/scripts/feeds"

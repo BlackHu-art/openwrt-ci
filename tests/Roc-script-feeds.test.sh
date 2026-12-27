@@ -24,7 +24,7 @@ printf 'built-in aria2\n' > "$openwrt_root/feeds/packages/net/aria2/.built-in"
 printf 'built-in ariang\n' > "$openwrt_root/feeds/packages/net/ariang/.built-in"
 : > "$openwrt_root/.config"
 
-printf "hostname='OpenWrt'\n192.168.1.1\n" > "$openwrt_root/package/base-files/files/bin/config_generate"
+printf "hostname='OpenWrt'\nlan) ipad=\${ipaddr:-\"192.168.1.1\"} ;;\n" > "$openwrt_root/package/base-files/files/bin/config_generate"
 printf "%s\n" "_('Firmware Version'), (L.isObject(boardinfo.release) ? boardinfo.release.description + ' / ' : '') + (luciversion || '')," \
   > "$openwrt_root/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js"
 

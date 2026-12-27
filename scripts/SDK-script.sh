@@ -57,7 +57,9 @@ BUILD_INFO_FILE="$RUNNER_TEMP/package-BUILDINFO.json"
 
 COMPILE_TARGETS=()
 CONFIG_FILE_LIST=()
-ARTIFACT_PACKAGE_NAMES=()
+SDK_PACKAGES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sdk_packages.py"
+PACKAGE_PLAN="$RUNNER_TEMP/package-plan.json"
+REQUESTED_CONFIG="$RUNNER_TEMP/package-requested.config"
 COMPILE_FAILURE_COUNT=0
 ARTIFACT_COLLECTION_FAILED=0
 
@@ -85,41 +87,7 @@ is_true() {
 }
 
 normalize_package_selection() {
-  local selection="${1:-all}"
-
-  selection="${selection,,}"
-  case "$selection" in
-    "" | all | "全部")
-      printf 'all\n'
-      ;;
-    frp | nginx | luci-app-frpc | luci-app-frps | luci-app-gecoosac | luci-app-lucky | luci-app-openlist2 | luci-theme-argon | luci-theme-aurora)
-      printf '%s\n' "$selection"
-      ;;
-    frpc)
-      printf 'luci-app-frpc\n'
-      ;;
-    frps)
-      printf 'luci-app-frps\n'
-      ;;
-    nginx-full | nginx-ssl)
-      printf 'nginx\n'
-      ;;
-    gecoosac)
-      printf 'luci-app-gecoosac\n'
-      ;;
-    openlist | openlist2)
-      printf 'luci-app-openlist2\n'
-      ;;
-    luci-app-openlist)
-      printf 'luci-app-openlist2\n'
-      ;;
-    lucky)
-      printf 'luci-app-lucky\n'
-      ;;
-    *)
-      die "Unsupported PACKAGE_SELECTION: ${1:-} (supported: all, nginx, luci-app-frpc, luci-app-frps, luci-app-gecoosac, luci-app-lucky, luci-app-openlist2, luci-theme-argon, luci-theme-aurora; legacy aliases: frp, gecoosac, lucky, openlist2)"
-      ;;
-  esac
+  python3 "$SDK_PACKAGES" normalize "${1:-all}"
 }
 
 normalize_sdk_version() {
@@ -250,32 +218,12 @@ download_http_file() {
 }
 
 resolve_sdk_url() {
-  local sdk_base_url
-  local sdk_href
-  local checksum_manifest
-
-  if [ -n "$SDK_URL" ]; then
-    printf '%s\n' "$SDK_URL"
-    return
-  fi
-
-  sdk_base_url="$(resolve_sdk_base_url)" || return 1
-  log "Resolve OpenWrt $OPENWRT_SDK_VERSION SDK for $OPENWRT_TARGET/$OPENWRT_SUBTARGET"
-  # Direct metadata files remain available when upstream directory indexes fail.
-  # The selected archive's checksum and signature are verified separately below.
-  if ! checksum_manifest="$(download_http_file "${sdk_base_url%/}/sha256sums")"; then
-    die "Unable to download SDK checksum list: ${sdk_base_url%/}/sha256sums"
-  fi
-  sdk_href="$(
-    printf '%s\n' "$checksum_manifest" |
-      awk '!found && $2 ~ /^\*?openwrt-sdk-[^/]+\.tar\.(xz|zst|gz)$/ {
-        name = $2; sub(/^\*/, "", name); print name; found = 1
-      }'
-  )"
-
-  [ -n "$sdk_href" ] || die "OpenWrt SDK archive was not found at $sdk_base_url"
-
-  printf '%s/%s\n' "${sdk_base_url%/}" "$sdk_href"
+  local base="$1" manifest="$2" sdk_href
+  sdk_href="$(awk '$2 ~ /^\*?openwrt-sdk-[^/]+\.tar\.(xz|zst|gz)$/ {
+    name = $2; sub(/^\*/, "", name); print name; exit
+  }' "$manifest")" || return 1
+  [ -n "$sdk_href" ] || die "OpenWrt SDK archive was not found at $base"
+  printf '%s/%s\n' "${base%/}" "$sdk_href"
 }
 
 resolve_sdk_base_url() {
@@ -408,47 +356,20 @@ extract_sdk_checksum() {
   normalize_sha256 "$checksum"
 }
 
-resolve_sdk_sha256() {
-  local archive_name
-  local checksum
-  local checksum_file
-  local checksum_signature
-  local checksum_signature_url
-  local checksum_url
-  local resolved_url="$1"
-
-  if [ -n "$SDK_SHA256" ]; then
-    normalize_sha256 "$SDK_SHA256"
-    return
-  fi
-
-  case "$resolved_url" in
-    http://* | https://*)
-      ;;
-    *)
-      die "SDK_SHA256 is required when SDK_URL is a local or custom file: $resolved_url"
-      ;;
-  esac
-
-  archive_name="$(sdk_archive_name "$resolved_url")"
-  checksum_url="${resolved_url%/*}/sha256sums"
-  checksum_signature_url="${checksum_url}.asc"
-  checksum_file="$(mktemp "$RUNNER_TEMP/openwrt-sha256sums.XXXXXX")"
-  checksum_signature="$(mktemp "$RUNNER_TEMP/openwrt-sha256sums.XXXXXX.asc")"
-  if ! download_http_file "$checksum_url" "$checksum_file"; then
-    rm -f "$checksum_file" "$checksum_signature"
-    die "Unable to download SDK checksum list: $checksum_url"
-  fi
-  if ! download_http_file "$checksum_signature_url" "$checksum_signature"; then
-    rm -f "$checksum_file" "$checksum_signature"
-    die "Unable to download SDK checksum signature: $checksum_signature_url"
-  fi
-
-  verify_openwrt_checksum_manifest "$checksum_file" "$checksum_signature"
-  checksum="$(extract_sdk_checksum "$checksum_file" "$archive_name" "$checksum_url")"
-  rm -f "$checksum_file" "$checksum_signature"
-  printf '%s\n' "$checksum"
-}
+resolve_signed_sdk_metadata() (
+  # Each attempt gets a private, disposable pair. Never mix snapshot versions.
+  local base dir url sha
+  base="$(resolve_sdk_base_url)" || return 1
+  log "Resolve OpenWrt $OPENWRT_SDK_VERSION SDK for $OPENWRT_TARGET/$OPENWRT_SUBTARGET"
+  dir="$(mktemp -d "$RUNNER_TEMP/openwrt-metadata.XXXXXX")" || return 1
+  trap 'rm -rf -- "$dir"' EXIT
+  download_http_file "${base%/}/sha256sums" "$dir/sha256sums" || return 1
+  download_http_file "${base%/}/sha256sums.asc" "$dir/sha256sums.asc" || return 1
+  verify_openwrt_checksum_manifest "$dir/sha256sums" "$dir/sha256sums.asc" || return 1
+  url="$(resolve_sdk_url "$base" "$dir/sha256sums")" || return 1
+  sha="$(extract_sdk_checksum "$dir/sha256sums" "${url##*/}" "$base")" || return 1
+  printf '%s\t%s\n' "$url" "$sha"
+)
 
 prepare_sdk_metadata() {
   local attempt
@@ -493,16 +414,19 @@ prepare_sdk_metadata_once() {
   local expected_sha256
   local resolved_url
 
-  if [ -n "$SDK_URL" ] && [ -z "$SDK_SHA256" ]; then
-    die "SDK_SHA256 is required when SDK_URL is explicitly supplied"
+  local metadata
+  if [ -n "$SDK_URL" ]; then
+    [ -n "$SDK_SHA256" ] || die "SDK_SHA256 is required when SDK_URL is explicitly supplied"
+    resolved_url="$SDK_URL"
+    expected_sha256="$SDK_SHA256"
+  else
+    metadata="$(resolve_signed_sdk_metadata)" || return 1
+    IFS=$'\t' read -r resolved_url expected_sha256 <<< "$metadata"
+    if [ -n "$SDK_SHA256" ] && [ "${SDK_SHA256,,}" != "$expected_sha256" ]; then
+      die "Pinned SDK checksum differs from the signed metadata"
+    fi
   fi
 
-  if ! resolved_url="$(resolve_sdk_url)"; then
-    return 1
-  fi
-  if ! expected_sha256="$(resolve_sdk_sha256 "$resolved_url")"; then
-    return 1
-  fi
   if ! expected_sha256="$(normalize_sha256 "$expected_sha256")"; then
     return 1
   fi
@@ -812,7 +736,7 @@ remove_builtin_packages() {
 
   selection_in nginx && rm -rf "$SDK_ROOT/feeds/packages/net/nginx"
 
-  if selection_in luci-theme-argon; then
+  if selection_in luci-theme-argon && ! artifact_group_should_be_skipped luci-theme-argon; then
     rm -rf \
       "$SDK_ROOT/feeds/luci/applications/luci-app-argon-config" \
       "$SDK_ROOT/feeds/luci/themes/luci-theme-argon"
@@ -839,12 +763,12 @@ load_custom_packages() {
       luci-app-gecoosac/Makefile
   fi
 
-  if selection_in luci-theme-argon; then
+  if selection_in luci-theme-argon && ! artifact_group_should_be_skipped luci-theme-argon; then
     git_clone_package_repo "$ARGON_REPO" "$ARGON_REF" "$SDK_ROOT/package/luci-theme-argon" Makefile
     git_clone_package_repo "$ARGON_CONFIG_REPO" "$ARGON_CONFIG_REF" "$SDK_ROOT/package/luci-app-argon-config" Makefile
   fi
 
-  if selection_in luci-theme-aurora; then
+  if selection_in luci-theme-aurora && ! artifact_group_should_be_skipped luci-theme-aurora; then
     git_clone_package_repo "$AURORA_REPO" "$AURORA_REF" "$SDK_ROOT/package/luci-theme-aurora" Makefile
     git_clone_package_repo "$AURORA_CONFIG_REPO" "$AURORA_CONFIG_REF" "$SDK_ROOT/package/luci-app-aurora-config" Makefile
   fi
@@ -930,391 +854,22 @@ load_config_files() {
     cat "$source_file" >> "$SDK_ROOT/.config"
     printf '\n' >> "$SDK_ROOT/.config"
   done
-}
-
-config_package_enabled() {
-  local package_name="$1"
-
-  grep -Eq "^CONFIG_PACKAGE_${package_name}=(y|m)$" "$SDK_ROOT/.config"
-}
-
-add_compile_target() {
-  local compile_target="$1"
-  local existing_target
-
-  for existing_target in "${COMPILE_TARGETS[@]}"; do
-    [ "$existing_target" != "$compile_target" ] || return
-  done
-
-  COMPILE_TARGETS+=("$compile_target")
-}
-
-add_artifact_package() {
-  local package_name="$1"
-  local existing_package
-
-  for existing_package in "${ARTIFACT_PACKAGE_NAMES[@]}"; do
-    [ "$existing_package" != "$package_name" ] || return
-  done
-
-  ARTIFACT_PACKAGE_NAMES+=("$package_name")
-}
-
-add_luci_i18n_packages() {
-  local app_name="$1"
-
-  add_artifact_package "luci-i18n-${app_name}-zh-cn"
-  add_artifact_package "luci-i18n-${app_name}-zh-tw"
-}
-
-generate_artifact_filters() {
-  ARTIFACT_PACKAGE_NAMES=()
-
-  if { selection_in frp && config_package_enabled frpc; } ||
-    { selection_in luci-app-frpc && {
-      config_package_enabled frpc ||
-        config_package_enabled luci-app-frpc
-    }; }; then
-    add_artifact_package frpc
-  fi
-
-  if { selection_in frp && config_package_enabled frps; } ||
-    { selection_in luci-app-frps && {
-      config_package_enabled frps ||
-        config_package_enabled luci-app-frps
-    }; }; then
-    add_artifact_package frps
-  fi
-
-  if selection_in frp luci-app-frpc && config_package_enabled luci-app-frpc; then
-    add_artifact_package luci-app-frpc
-    add_luci_i18n_packages frpc
-  fi
-
-  if selection_in frp luci-app-frps && config_package_enabled luci-app-frps; then
-    add_artifact_package luci-app-frps
-    add_luci_i18n_packages frps
-  fi
-
-  selection_in nginx && config_package_enabled nginx && add_artifact_package nginx
-  selection_in nginx && config_package_enabled nginx-full && add_artifact_package nginx-full
-  selection_in nginx && config_package_enabled nginx-ssl && add_artifact_package nginx-ssl
-
-  if selection_in luci-app-openlist2 && {
-    config_package_enabled openlist2 ||
-      config_package_enabled luci-app-openlist2
-  }; then
-    add_artifact_package openlist2
-  fi
-
-  if selection_in luci-app-lucky && {
-    config_package_enabled lucky ||
-      config_package_enabled luci-app-lucky
-  }; then
-    add_artifact_package lucky
-  fi
-
-  if selection_in luci-app-gecoosac && {
-    config_package_enabled gecoosac ||
-      config_package_enabled luci-app-gecoosac
-  }; then
-    add_artifact_package gecoosac
-  fi
-
-  if selection_in luci-app-gecoosac && config_package_enabled luci-app-gecoosac; then
-    add_artifact_package luci-app-gecoosac
-    add_luci_i18n_packages gecoosac
-  fi
-
-  if selection_in luci-app-openlist2 && config_package_enabled luci-app-openlist2; then
-    add_artifact_package luci-app-openlist2
-    add_luci_i18n_packages openlist2
-  fi
-
-  if selection_in luci-app-lucky && config_package_enabled luci-app-lucky; then
-    add_artifact_package luci-app-lucky
-    add_artifact_package luci-i18n-lucky-zh-cn
-  fi
-
-  if selection_in luci-theme-aurora; then
-    config_package_enabled luci-theme-aurora && add_artifact_package luci-theme-aurora
-    if config_package_enabled luci-app-aurora-config; then
-      add_artifact_package luci-app-aurora-config
-      add_luci_i18n_packages aurora-config
-    fi
-  fi
-
-  if selection_in luci-theme-argon; then
-    config_package_enabled luci-theme-argon && add_artifact_package luci-theme-argon
-    if config_package_enabled luci-app-argon-config; then
-      add_artifact_package luci-app-argon-config
-      add_luci_i18n_packages argon-config
-    fi
-  fi
-
-  [ "${#ARTIFACT_PACKAGE_NAMES[@]}" -gt 0 ] || die "No package artifact filters were generated for PACKAGE_SELECTION=$PACKAGE_SELECTION"
-}
-
-artifact_package_allowed() {
-  local package_file_name="$1"
-  local package_name
-
-  for package_name in "${ARTIFACT_PACKAGE_NAMES[@]}"; do
-    package_file_matches_name "$package_file_name" "$package_name" && return 0
-  done
-
-  return 1
-}
-
-package_file_matches_name() {
-  local package_file_name="$1"
-  local package_name="$2"
-
-  case "$package_file_name" in
-    "${package_name}_"* | "${package_name}-"[0-9]* | "${package_name}-git"* | "${package_name}-v"[0-9]*)
-      return 0
-      ;;
-  esac
-
-  return 1
-}
-
-artifact_package_group() {
-  local package_file_name="$1"
-
-  if package_file_matches_name "$package_file_name" frpc ||
-    package_file_matches_name "$package_file_name" luci-app-frpc ||
-    package_file_matches_name "$package_file_name" luci-i18n-frpc-zh-cn ||
-    package_file_matches_name "$package_file_name" luci-i18n-frpc-zh-tw; then
-    printf 'luci-app-frpc\n'
-    return 0
-  fi
-
-  if package_file_matches_name "$package_file_name" frps ||
-    package_file_matches_name "$package_file_name" luci-app-frps ||
-    package_file_matches_name "$package_file_name" luci-i18n-frps-zh-cn ||
-    package_file_matches_name "$package_file_name" luci-i18n-frps-zh-tw; then
-    printf 'luci-app-frps\n'
-    return 0
-  fi
-
-  if package_file_matches_name "$package_file_name" gecoosac ||
-    package_file_matches_name "$package_file_name" luci-app-gecoosac ||
-    package_file_matches_name "$package_file_name" luci-i18n-gecoosac-zh-cn ||
-    package_file_matches_name "$package_file_name" luci-i18n-gecoosac-zh-tw; then
-    printf 'luci-app-gecoosac\n'
-    return 0
-  fi
-
-  if package_file_matches_name "$package_file_name" openlist2 ||
-    package_file_matches_name "$package_file_name" luci-app-openlist2 ||
-    package_file_matches_name "$package_file_name" luci-i18n-openlist2-zh-cn ||
-    package_file_matches_name "$package_file_name" luci-i18n-openlist2-zh-tw; then
-    printf 'luci-app-openlist2\n'
-    return 0
-  fi
-
-  if package_file_matches_name "$package_file_name" lucky ||
-    package_file_matches_name "$package_file_name" luci-app-lucky ||
-    package_file_matches_name "$package_file_name" luci-i18n-lucky-zh-cn; then
-    printf 'luci-app-lucky\n'
-    return 0
-  fi
-
-  if package_file_matches_name "$package_file_name" luci-theme-aurora ||
-    package_file_matches_name "$package_file_name" luci-app-aurora-config ||
-    package_file_matches_name "$package_file_name" luci-i18n-aurora-config-zh-cn ||
-    package_file_matches_name "$package_file_name" luci-i18n-aurora-config-zh-tw; then
-    printf 'luci-theme-aurora\n'
-    return 0
-  fi
-
-  if package_file_matches_name "$package_file_name" luci-theme-argon ||
-    package_file_matches_name "$package_file_name" luci-app-argon-config ||
-    package_file_matches_name "$package_file_name" luci-i18n-argon-config-zh-cn ||
-    package_file_matches_name "$package_file_name" luci-i18n-argon-config-zh-tw; then
-    printf 'luci-theme-argon\n'
-    return 0
-  fi
-
-  if package_file_matches_name "$package_file_name" nginx ||
-    package_file_matches_name "$package_file_name" nginx-full ||
-    package_file_matches_name "$package_file_name" nginx-ssl; then
-    printf 'nginx\n'
-    return 0
-  fi
-
-  return 1
-}
-
-release_package_name() {
-  local package_file="$1"
-  local group_name="$2"
-  local package_arch
-  local package_release_name
-  local package_file_name
-  local safe_package_name
-  local sdk_prefix
-
-  package_file_name="$(basename "$package_file")"
-  safe_package_name="${package_file_name//\~/-}"
-  package_arch="$(release_package_arch_suffix "$group_name")"
-  sdk_prefix="$(normalize_sdk_version "$OPENWRT_SDK_VERSION")-"
-
-  case "$safe_package_name" in
-    *.apk)
-      package_release_name="${safe_package_name%.apk}-$package_arch.apk"
-      ;;
-    *_all.ipk)
-      package_release_name="${safe_package_name%_all.ipk}_$package_arch.ipk"
-      ;;
-    *.ipk)
-      local package_path_arch
-      package_path_arch="$(basename "$(dirname "$(dirname "$package_file")")")"
-      case "$safe_package_name" in
-        *_"$package_path_arch".ipk)
-          package_release_name="${safe_package_name%_"$package_path_arch".ipk}_$package_arch.ipk"
-          ;;
-        *)
-          package_release_name="${safe_package_name%.ipk}_$package_arch.ipk"
-          ;;
-      esac
-      ;;
-    *)
-      package_release_name="$safe_package_name"
-      ;;
-  esac
-
-  case "$package_release_name" in
-    main-* | 23.05-* | 24.10-* | 25.12-*)
-      printf '%s\n' "$package_release_name"
-      ;;
-    *)
-      printf '%s%s\n' "$sdk_prefix" "$package_release_name"
-      ;;
-  esac
-}
-
-release_package_arch_suffix() {
-  local group_name="$1"
-
-  if artifact_group_is_arch_independent "$group_name"; then
-    printf 'all\n'
-    return
-  fi
-
-  printf '%s\n' "${PACKAGE_ARCH_NAME//\//-}"
-}
-
-artifact_zip_name() {
-  local group_name="$1"
-  local safe_arch_name="${PACKAGE_ARCH_NAME//\//-}"
-  local sdk_prefix
-
-  sdk_prefix="$(normalize_sdk_version "$OPENWRT_SDK_VERSION")"
-
-  if artifact_group_is_arch_independent "$group_name"; then
-    printf '%s-%s-all.zip\n' "$sdk_prefix" "$group_name"
-    return
-  fi
-
-  printf '%s-%s-%s.zip\n' "$sdk_prefix" "$group_name" "$safe_arch_name"
+  cp "$SDK_ROOT/.config" "$REQUESTED_CONFIG"
 }
 
 artifact_group_should_be_skipped() {
-  local group_name="$1"
-
-  artifact_group_is_arch_independent "$group_name" || return 1
-  [ "$PACKAGE_SELECTED_ARCH" = ALL ] || return 1
-  [ "$PACKAGE_ARCH_NAME" != x86-64 ]
-}
-
-artifact_group_is_arch_independent() {
-  local group_name="$1"
-
-  [ "$group_name" = luci-theme-argon ] || [ "$group_name" = luci-theme-aurora ]
+  [[ "$1" == luci-theme-* && "$PACKAGE_SELECTED_ARCH" == ALL && "$PACKAGE_ARCH_NAME" != x86-64 ]]
 }
 
 generate_compile_targets() {
-  COMPILE_TARGETS=()
-
-  if { selection_in frp && {
-    config_package_enabled frpc ||
-      config_package_enabled frps
-  }; } || { selection_in luci-app-frpc && {
-    config_package_enabled frpc ||
-      config_package_enabled luci-app-frpc
-  }; } || { selection_in luci-app-frps && {
-    config_package_enabled frps ||
-      config_package_enabled luci-app-frps
-  }; }; then
-    add_compile_target package/feeds/packages/frp/compile
-  fi
-
-  if selection_in nginx && {
-    config_package_enabled nginx ||
-    config_package_enabled nginx-full ||
-    config_package_enabled nginx-ssl
-  }; then
-    add_compile_target package/feeds/packages/nginx/compile
-  fi
-
-  if selection_in luci-app-openlist2 && {
-    config_package_enabled openlist2 ||
-      config_package_enabled luci-app-openlist2
-  }; then
-    add_compile_target package/openlist2/openlist2/compile
-  fi
-
-  if selection_in luci-app-lucky && {
-    config_package_enabled lucky ||
-      config_package_enabled luci-app-lucky
-  }; then
-    add_compile_target package/lucky/lucky/compile
-  fi
-
-  if selection_in frp luci-app-frpc && config_package_enabled luci-app-frpc; then
-    add_compile_target package/feeds/luci/luci-app-frpc/compile
-  fi
-
-  if selection_in frp luci-app-frps && config_package_enabled luci-app-frps; then
-    add_compile_target package/feeds/luci/luci-app-frps/compile
-  fi
-
-  if selection_in luci-app-gecoosac && {
-    config_package_enabled gecoosac ||
-      config_package_enabled luci-app-gecoosac
-  }; then
-    add_compile_target package/luci-app-gecoosac/gecoosac/compile
-  fi
-
-  if selection_in luci-app-gecoosac && config_package_enabled luci-app-gecoosac; then
-    add_compile_target package/luci-app-gecoosac/luci-app-gecoosac/compile
-  fi
-
-  if selection_in luci-app-openlist2 && config_package_enabled luci-app-openlist2; then
-    add_compile_target package/openlist2/luci-app-openlist2/compile
-  fi
-
-  if selection_in luci-app-lucky && config_package_enabled luci-app-lucky; then
-    add_compile_target package/lucky/luci-app-lucky/compile
-  fi
-
-  if selection_in luci-theme-aurora && ! artifact_group_should_be_skipped luci-theme-aurora; then
-    config_package_enabled luci-theme-aurora && add_compile_target package/luci-theme-aurora/compile
-    config_package_enabled luci-app-aurora-config && add_compile_target package/luci-app-aurora-config/compile
-  fi
-
-  if selection_in luci-theme-argon && ! artifact_group_should_be_skipped luci-theme-argon; then
-    config_package_enabled luci-theme-argon && add_compile_target package/luci-theme-argon/compile
-    config_package_enabled luci-app-argon-config && add_compile_target package/luci-app-argon-config/compile
-  fi
-
-  [ "${#COMPILE_TARGETS[@]}" -gt 0 ] || die "No matching package compile targets were enabled by $PACKAGE_CONFIG_FILES for PACKAGE_SELECTION=$PACKAGE_SELECTION"
+  local targets
+  targets="$(python3 "$SDK_PACKAGES" plan "$PACKAGE_SELECTION" "$PACKAGE_ARCH_NAME" \
+    "$PACKAGE_SELECTED_ARCH" "$REQUESTED_CONFIG" "$SDK_ROOT/.config" "$PACKAGE_PLAN")" || return 1
+  mapfile -t COMPILE_TARGETS <<< "$targets"
 }
 
 compile_packages() {
-  local compile_target
+  local compile_target start
   local final_exit_code
   local job_count
   local parallel_exit_code
@@ -1325,6 +880,7 @@ compile_packages() {
   job_count="$(nproc)"
 
   for compile_target in "${COMPILE_TARGETS[@]}"; do
+    start=$SECONDS
     result=success
     parallel_exit_code=0
     final_exit_code=0
@@ -1344,11 +900,11 @@ compile_packages() {
       fi
     fi
 
-    printf '%s\t%s\t%s\t%s\n' \
+    printf '%s\t%s\t%s\t%s\t%s\n' \
       "$compile_target" \
       "$result" \
       "$final_exit_code" \
-      "$parallel_exit_code" >> "$COMPILE_RESULTS_FILE"
+      "$parallel_exit_code" "$((SECONDS - start))" >> "$COMPILE_RESULTS_FILE"
   done
 }
 
@@ -1426,13 +982,13 @@ compile_results = [
         "exit_code": int(row[2]),
         "parallel_exit_code": int(row[3]),
         "retried_serially": int(row[3]) != 0,
+        "elapsed_seconds": int(row[4]),
     }
     for row in read_tsv(results_path)
-    if len(row) >= 4
 ]
 failure_count = int(os.environ["BUILD_INFO_COMPILE_FAILURE_COUNT"])
 build_info = {
-    "schema_version": 1,
+    "schema_version": 2,
     "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
     "status": "partial" if failure_count else "success",
     "repository": {
@@ -1472,116 +1028,13 @@ with open(output_path, "w", encoding="utf-8", newline="\n") as stream:
 PY
 }
 
-write_group_checksums() {
-  local artifact_name
-  local group_dir="$1"
-
-  (
-    cd "$group_dir"
-    : > SHA256SUMS
-    while IFS= read -r -d '' artifact_name; do
-      sha256sum "$artifact_name" >> SHA256SUMS
-    done < <(find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\0' | LC_ALL=C sort -z)
-  )
-}
-
 copy_artifacts() {
-  local package_bin_dir="$SDK_ROOT/bin/packages"
-  local copied_count=0
-  local group_dir
-  local group_name
-  local groups=()
-  local -A group_counts=()
-  local package_file
-  local package_file_name
-  local release_name
-  local skipped_count=0
-  local staging_dir="$RUNNER_TEMP/package-artifact-groups"
-  local target_file
-  local zip_count=0
-  local zip_file
-
   ARTIFACT_COLLECTION_FAILED=0
-  rm -rf "$OUTPUT_DIR" "$staging_dir"
-  mkdir -p "$OUTPUT_DIR" "$staging_dir"
-
-  if [ ! -d "$package_bin_dir" ]; then
-    log "No package artifacts were collected because the SDK output directory was not created: $package_bin_dir"
-    rm -rf "$staging_dir"
+  rm -rf -- "$OUTPUT_DIR"
+  mkdir -p "$OUTPUT_DIR"
+  if ! python3 "$SDK_PACKAGES" pack "$PACKAGE_PLAN" "$SDK_ROOT/bin/packages" \
+    "$BUILD_INFO_FILE" "$OUTPUT_DIR" "$RUNNER_TEMP/package-report.json"; then
     ARTIFACT_COLLECTION_FAILED=1
-    return 0
-  fi
-
-  if [ -z "$(find "$package_bin_dir" -type f \( -name '*.ipk' -o -name '*.apk' \) -print -quit)" ]; then
-    log "No compiled .ipk or .apk files were found under $package_bin_dir"
-    rm -rf "$staging_dir"
-    ARTIFACT_COLLECTION_FAILED=1
-    return 0
-  fi
-
-  command -v zip >/dev/null 2>&1 || die "zip command was not found"
-  while IFS= read -r -d '' package_file; do
-    package_file_name="$(basename "$package_file")"
-    if ! artifact_package_allowed "$package_file_name"; then
-      skipped_count=$((skipped_count + 1))
-      continue
-    fi
-
-    group_name="$(artifact_package_group "$package_file_name")" ||
-      die "No artifact group was found for package file: $package_file_name"
-    if artifact_group_should_be_skipped "$group_name"; then
-      skipped_count=$((skipped_count + 1))
-      continue
-    fi
-
-    if [ -z "${group_counts[$group_name]+set}" ]; then
-      group_counts[$group_name]=0
-      groups+=("$group_name")
-    fi
-
-    group_dir="$staging_dir/$group_name"
-    mkdir -p "$group_dir"
-
-    release_name="$(release_package_name "$package_file" "$group_name")"
-    target_file="$group_dir/$release_name"
-    [ ! -e "$target_file" ] || die "Duplicate package artifact name: $target_file"
-    cp -a "$package_file" "$target_file"
-    group_counts[$group_name]=$((group_counts[$group_name] + 1))
-    copied_count=$((copied_count + 1))
-  done < <(find "$package_bin_dir" -type f \( -name '*.ipk' -o -name '*.apk' \) -print0)
-
-  if [ "$copied_count" -eq 0 ]; then
-    log "No selected package files were copied from $package_bin_dir"
-    rm -rf "$staging_dir"
-    ARTIFACT_COLLECTION_FAILED=1
-    return 0
-  fi
-
-  for group_name in "${groups[@]}"; do
-    group_dir="$staging_dir/$group_name"
-    [ "${group_counts[$group_name]}" -gt 0 ] || die "No files were staged for artifact group: $group_name"
-
-    cp -a "$BUILD_INFO_FILE" "$group_dir/BUILDINFO.json"
-    write_group_checksums "$group_dir"
-
-    zip_file="$OUTPUT_DIR/$(artifact_zip_name "$group_name")"
-    [ ! -e "$zip_file" ] || die "Duplicate package zip artifact name: $zip_file"
-    (
-      cd "$group_dir"
-      zip -q -r "$zip_file" .
-    )
-    zip_count=$((zip_count + 1))
-  done
-
-  rm -rf "$staging_dir"
-  log "Packed $copied_count selected package files into $zip_count grouped zip files under $OUTPUT_DIR; skipped $skipped_count dependency files"
-
-  if [ -n "${GITHUB_ENV:-}" ]; then
-    {
-      echo "PACKAGE_OUTPUT_DIR=$OUTPUT_DIR"
-      echo "RESOLVED_SDK_URL=$RESOLVED_SDK_URL"
-      echo "EXPECTED_SDK_SHA256=$EXPECTED_SDK_SHA256"
-    } >> "$GITHUB_ENV"
   fi
 }
 
@@ -1636,7 +1089,6 @@ log "Load package config"
 load_config_files
 make defconfig
 generate_compile_targets
-generate_artifact_filters
 
 log "Compile packages"
 compile_packages
@@ -1647,13 +1099,6 @@ generate_build_info
 log "Collect package artifacts"
 copy_artifacts
 
-if [ "$COMPILE_FAILURE_COUNT" -gt 0 ]; then
-  if [ "$ARTIFACT_COLLECTION_FAILED" -eq 0 ]; then
-    die "$COMPILE_FAILURE_COUNT package compile target(s) failed; successful package artifacts were still collected"
-  fi
-  die "$COMPILE_FAILURE_COUNT package compile target(s) failed; no selected package artifacts were collected"
-fi
-
-if [ "$ARTIFACT_COLLECTION_FAILED" -ne 0 ]; then
-  die "No selected package artifacts were collected"
+if [ "$COMPILE_FAILURE_COUNT" -gt 0 ] || [ "$ARTIFACT_COLLECTION_FAILED" -ne 0 ]; then
+  die "SDK compile or validation failed. Only complete groups were collected. See package-report.json."
 fi

@@ -59,13 +59,13 @@ latest_release_uses_json() {
 
 stable_sdk_uses_manifest() {
   OPENWRT_SDK_VERSION=24.10
-  [ "$(resolve_sdk_url)" = "$OPENWRT_DOWNLOADS_BASE_URL/releases/24.10.10/targets/x86/64/$archive_name" ] ||
+  [ "$(resolve_signed_sdk_metadata | cut -f1)" = "$OPENWRT_DOWNLOADS_BASE_URL/releases/24.10.10/targets/x86/64/$archive_name" ] ||
     fail 'SDK discovery must work while HTML directory indexes return 502'
 }
 
 snapshot_sdk_uses_manifest() {
   OPENWRT_SDK_VERSION=main
-  [ "$(resolve_sdk_url)" = "$OPENWRT_DOWNLOADS_BASE_URL/snapshots/targets/x86/64/$archive_name" ] ||
+  [ "$(resolve_signed_sdk_metadata | cut -f1)" = "$OPENWRT_DOWNLOADS_BASE_URL/snapshots/targets/x86/64/$archive_name" ] ||
     fail 'Snapshot SDK discovery must use the direct manifest'
 }
 
@@ -75,7 +75,7 @@ archive_formats_are_supported() {
   for extension in xz zst gz; do
     archive_name="openwrt-sdk-example.Linux-x86_64.tar.$extension"
     fixture_manifest="$(printf '%064d  %s\n' 2 "$archive_name")"
-    [ "$(resolve_sdk_url)" = "$OPENWRT_DOWNLOADS_BASE_URL/snapshots/targets/x86/64/$archive_name" ] || return 1
+    [ "$(resolve_sdk_url "$(resolve_sdk_base_url)" /dev/stdin <<< "$fixture_manifest")" = "$OPENWRT_DOWNLOADS_BASE_URL/snapshots/targets/x86/64/$archive_name" ] || return 1
   done
 }
 
@@ -83,7 +83,7 @@ release_failure_stops_resolution() {
   OPENWRT_SDK_VERSION=24.10
   fetch_failure=true
   local result
-  if result="$(resolve_sdk_url 2> "$test_root/error")"; then
+  if result="$(resolve_signed_sdk_metadata 2> "$test_root/error")"; then
     fail 'Failed release metadata fetch must return a failure'; return 1
   fi
   [ -z "$result" ] || fail 'Failed release lookup emitted a malformed SDK URL'
@@ -116,7 +116,7 @@ missing_sdk_is_rejected() {
   OPENWRT_SDK_VERSION=main
   fixture_manifest="$(printf '%064d *%s\n' 1 packages/openwrt-sdk-not-an-archive.tar.zst)"
   local result
-  if result="$(resolve_sdk_url 2> "$test_root/error")"; then
+  if result="$(resolve_sdk_url "$(resolve_sdk_base_url)" /dev/stdin <<< "$fixture_manifest" 2> "$test_root/error")"; then
     fail 'A nested path must not be accepted as the SDK archive'; return 1
   fi
 }
@@ -125,7 +125,7 @@ failed_manifest_is_rejected() {
   OPENWRT_SDK_VERSION=main
   fetch_failure=true
   local result
-  if result="$(resolve_sdk_url 2> "$test_root/error")"; then
+  if result="$(resolve_signed_sdk_metadata 2> "$test_root/error")"; then
     fail 'Failed manifest download must fail SDK resolution'; return 1
   fi
 }
@@ -162,6 +162,13 @@ signed_metadata_recovers_from_http2_error() {
   signed_metadata_is_verified
 }
 
+signed_resolution_uses_one_manifest() {
+  signed_metadata_is_verified || return 1
+  [ "$(grep -c '/sha256sums$' "$request_log")" -eq 1 ] &&
+    [ "$(grep -c '/sha256sums.asc$' "$request_log")" -eq 1 ] ||
+    fail 'Archive identity and checksum must come from one signed download'
+}
+
 tampered_manifest_is_rejected() {
   OPENWRT_SDK_VERSION=main
   SDK_SHA256=""
@@ -194,7 +201,7 @@ failed=0
 for test_case in latest_release_uses_json stable_sdk_uses_manifest snapshot_sdk_uses_manifest \
   archive_formats_are_supported release_failure_stops_resolution missing_series_stops_resolution \
   malformed_json_is_rejected missing_sdk_is_rejected failed_manifest_is_rejected \
-  signed_metadata_is_verified signed_metadata_recovers_from_http2_error \
+  signed_metadata_is_verified signed_metadata_recovers_from_http2_error signed_resolution_uses_one_manifest \
   tampered_manifest_is_rejected tampered_fallback_manifest_is_rejected invalid_archive_hash_is_rejected; do
   : > "$request_log"
   if ("$test_case"); then

@@ -3,8 +3,6 @@ name: JDCloud-ImmortalWrt
 on:
   workflow_dispatch:
   workflow_call:
-  # schedule:
-  #   - cron: "0 18 * * *"
 
 permissions:
   contents: read
@@ -26,5 +24,3 @@ jobs:
       manifest_file: immortalwrt-qualcommax-ipq60xx.manifest
       extra_config: |
         CONFIG_TESTING_KERNEL=y
-      release_summary: >-
-        京东云 ImmortalWrt 6.18 普通版。

@@ -102,7 +102,7 @@ run_firmware_case() {
   for app in "$@"; do
     printf 'CONFIG_PACKAGE_luci-app-%s=y\n' "$app" >> "$build_root/device.config"
   done
-  printf "hostname='OpenWrt'\n192.168.1.1\n" > "$build_root/package/base-files/files/bin/config_generate"
+  printf "hostname='OpenWrt'\nlan) ipad=\${ipaddr:-\"192.168.1.1\"} ;;\n" > "$build_root/package/base-files/files/bin/config_generate"
   printf '%s\n' "_('Firmware Version'), (L.isObject(boardinfo.release) ? boardinfo.release.description + ' / ' : '') + (luciversion || '')," \
     > "$build_root/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$build_root/scripts/feeds"

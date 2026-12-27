@@ -2,6 +2,10 @@
 set -Eeuo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+sdk_root="$(mktemp -d)"
+trap 'rm -rf "$sdk_root"' EXIT
+
+export RUNNER_TEMP="$sdk_root"
 source "$repo_root/scripts/SDK-script.sh"
 
 for selection in aria2 ariang luci-app-aria2; do
@@ -10,9 +14,6 @@ for selection in aria2 ariang luci-app-aria2; do
     exit 1
   fi
 done
-
-sdk_root="$(mktemp -d)"
-trap 'rm -rf "$sdk_root"' EXIT
 
 for config_file in configs/Packages.config configs/x86-64.config configs/JDCloud.config; do
   SDK_ROOT="$sdk_root"

@@ -72,6 +72,10 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
     - name: Generate Build Matrix(生成编译矩阵)
       id: matrix
       env:
@@ -79,71 +83,7 @@ jobs:
         SELECTED_PACKAGE: ${{ inputs.package }}
         SELECTED_SDK_VERSION: ${{ inputs.sdk_version }}
       run: |
-        python3 - <<'PY' >> "$GITHUB_OUTPUT"
-        import json
-        import os
-
-        selected_arch = os.environ["SELECTED_ARCH"]
-        selected_package = os.environ["SELECTED_PACKAGE"].lower()
-        selected_sdk_version = os.environ["SELECTED_SDK_VERSION"]
-
-        sdk_versions = ["main", "25.12", "24.10", "23.05"]
-        architectures = ["x86-64", "aarch64"]
-
-        if selected_sdk_version == "ALL":
-            selected_sdk_versions = sdk_versions
-        elif selected_sdk_version in sdk_versions:
-            selected_sdk_versions = [selected_sdk_version]
-        else:
-            raise SystemExit(f"Unsupported sdk_version: {selected_sdk_version}")
-
-        if selected_arch == "ALL" and selected_package in {"luci-theme-argon", "luci-theme-aurora"}:
-            selected_architectures = ["x86-64"]
-        elif selected_arch == "ALL":
-            selected_architectures = architectures
-        elif selected_arch in architectures:
-            selected_architectures = [selected_arch]
-        else:
-            raise SystemExit(f"Unsupported arch: {selected_arch}")
-
-        def build_for(sdk_version, architecture):
-            if architecture == "x86-64":
-                return {
-                    "sdk_version": sdk_version,
-                    "name": "x86-64",
-                    "openwrt_target": "x86",
-                    "openwrt_subtarget": "64",
-                    "openwrt_target_profile": "",
-                    "config_files": "configs/x86-64.config configs/Packages.config",
-                }
-
-            if sdk_version in {"23.05", "24.10"}:
-                return {
-                    "sdk_version": sdk_version,
-                    "name": "aarch64",
-                    "openwrt_target": "mediatek",
-                    "openwrt_subtarget": "filogic",
-                    "openwrt_target_profile": "rax3000m",
-                    "config_files": "configs/Packages.config",
-                }
-
-            return {
-                "sdk_version": sdk_version,
-                "name": "aarch64",
-                "openwrt_target": "qualcommax",
-                "openwrt_subtarget": "ipq60xx",
-                "openwrt_target_profile": "",
-                "config_files": "configs/JDCloud.config configs/Packages.config",
-            }
-
-        include = [
-            build_for(sdk_version, architecture)
-            for sdk_version in selected_sdk_versions
-            for architecture in selected_architectures
-        ]
-
-        print(f"matrix={json.dumps({'include': include}, separators=(',', ':'))}")
-        PY
+        python3 -m scripts.build_matrix >> "$GITHUB_OUTPUT"
 
   Build:
     name: Build (${{ matrix.sdk_version }} / ${{ matrix.name }})
@@ -199,7 +139,7 @@ jobs:
         sudo timedatectl set-timezone "$TZ"
 
     - name: Checkout(检出代码)
-      uses: actions/checkout@v4
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
 
@@ -235,14 +175,25 @@ jobs:
         chmod +x scripts/SDK-script.sh
         scripts/SDK-script.sh
 
-    - name: Upload Packages Artifact(上传软件包产物)
+    - name: Upload Package Report(保留目标计时和缺件原因)
       if: ${{ always() && !cancelled() }}
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: sdk-report-${{ matrix.sdk_version }}-${{ matrix.name }}
+        path: ${{ runner.temp }}/package-report.json
+        if-no-files-found: ignore
+        overwrite: true
+        retention-days: 7
+
+    - name: Upload Complete Packages(只上传完整软件包)
+      if: ${{ always() && !cancelled() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ matrix.sdk_version }}-Packages-${{ matrix.name }}
-        path: artifacts/packages/*
-        if-no-files-found: error
+        path: artifacts/packages/*.zip
+        if-no-files-found: warn
         compression-level: 0
+        overwrite: true
         retention-days: 7
 
   Release:
@@ -252,49 +203,25 @@ jobs:
     permissions:
       contents: write
       actions: read
-
+    concurrency:
+      group: openwrt-release-${{ github.repository }}-Packages
+      cancel-in-progress: false
     steps:
-    - name: Download Packages Artifacts(下载软件包产物)
-      uses: actions/download-artifact@v4
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        pattern: ${{ inputs.sdk_version == 'ALL' && '*-Packages-*' || format('{0}-Packages-*', inputs.sdk_version) }}
+        persist-credentials: false
+
+    - name: Download Packages Artifacts(下载软件包产物)
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: '*-Packages-*'
         path: artifacts/release
         merge-multiple: true
 
-    - name: Check Downloaded Packages(检查已下载的软件包)
-      id: packages
-      run: |
-        mkdir -p artifacts/release
-        first_zip="$(find artifacts/release -type f -name '*.zip' -print -quit)"
-        if [ -n "$first_zip" ]; then
-          echo "found=true" >> "$GITHUB_OUTPUT"
-        else
-          echo "found=false" >> "$GITHUB_OUTPUT"
-          echo "::warning::没有可发布的成功编译产物，跳过 Release 上传。"
-        fi
-
-    - name: Prepare Release Body
-      if: ${{ steps.packages.outputs.found == 'true' }}
-      run: |
-        cat > release_body.txt <<EOF
-        **OpenWrt Packages**
-          - SDK Version: ${{ inputs.sdk_version }}
-          - Architecture: ${{ inputs.arch }}
-          - Package: ${{ inputs.package }}
-
-        下载匹配系统版本和实际包架构的 ZIP。解压后核对 BUILDINFO.json、SHA256SUMS 和软件源依赖。
-        nginx-full 和 nginx-ssl 只选一个，避免一次安装整个目录。固定标签可能包含不同批次的附件。
-        EOF
-
-    - name: Upload Packages To Release(发布软件包)
-      if: ${{ steps.packages.outputs.found == 'true' }}
-      uses: ncipollo/release-action@v1
-      with:
-        name: Packages
-        allowUpdates: true
-        replacesArtifacts: true
-        artifactErrorsFailBuild: true
-        tag: Packages
-        token: ${{ github.token }}
-        artifacts: artifacts/release/*
-        bodyFile: release_body.txt
+    - name: Verify And Publish Packages(复核分组并发布)
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SELECTED_ARCH: ${{ inputs.arch }}
+        SELECTED_PACKAGE: ${{ inputs.package }}
+        SELECTED_SDK_VERSION: ${{ inputs.sdk_version }}
+      run: python3 -m scripts.publish_release packages artifacts/release

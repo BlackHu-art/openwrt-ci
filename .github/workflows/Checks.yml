@@ -1,0 +1,88 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  Offline:
+    name: Workflows, scripts and offline tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Install pinned linters
+      working-directory: ${{ runner.temp }}
+      run: |
+        curl -fsSL --retry 3 --max-time 90 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o actionlint.tar.gz
+        curl -fsSL --retry 3 --max-time 90 https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz -o shellcheck.tar.xz
+        echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz' | sha256sum -c -
+        echo '28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  shellcheck.tar.xz' | sha256sum -c -
+        mkdir -p linters
+        tar -xzf actionlint.tar.gz -C linters actionlint
+        tar -xJf shellcheck.tar.xz -C linters --strip-components=1 shellcheck-v0.12.0/shellcheck
+        echo "$RUNNER_TEMP/linters" >> "$GITHUB_PATH"
+    - run: bash scripts/check.sh
+
+  Upstream:
+    name: miniupnpd source and patches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - run: bash tests/miniupnpd-patches.test.sh
+
+  Roundtrip:
+    name: Check cache and artifact transfer
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+    - name: Prepare isolated fixture
+      run: |
+        mkdir -p fixture
+        printf '#!/bin/sh\necho check\n' > fixture/tool
+        chmod 755 fixture/tool
+        sha256sum fixture/tool > expected.sha256
+        tar -cf fixture.tar fixture/tool
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: fixture/tool
+        key: checks-only-${{ github.run_id }}-${{ github.run_attempt }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: transfer-test
+        path: fixture.tar
+        retention-days: 1
+        overwrite: true
+    - run: rm fixture/tool fixture.tar
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: fixture/tool
+        key: checks-only-${{ github.run_id }}-${{ github.run_attempt }}
+        fail-on-cache-miss: true
+    - name: Check cached bytes and permissions
+      run: |
+        sha256sum -c expected.sha256
+        test -x fixture/tool
+        rm fixture/tool
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: transfer-test
+    - name: Check downloaded bytes and permissions
+      run: |
+        tar -xf fixture.tar
+        sha256sum -c expected.sha256
+        test -x fixture/tool

@@ -38,6 +38,11 @@ on:
         required: false
         type: boolean
         default: true
+      x86_disk_only:
+        description: 仅影响手动 x86-64 任务，精简格式并单独发布
+        required: false
+        type: boolean
+        default: false
       build_packages:
         description: 运行 Build-Packages
         required: false
@@ -101,6 +106,8 @@ jobs:
     x86-64-ImmortalWrt:
       if: ${{ github.event_name == 'schedule' || inputs.x86_64_immortalwrt }}
       uses: ./.github/workflows/x86-64-ImmortalWrt.yml
+      with:
+        disk_only: ${{ github.event_name == 'workflow_dispatch' && inputs.x86_disk_only }}
       permissions:
         contents: write
         actions: write

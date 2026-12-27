@@ -2,9 +2,16 @@ name: x86-64-ImmortalWrt
 
 on:
   workflow_dispatch:
+    inputs:
+      disk_only:
+        description: 只构建常用磁盘镜像，独立发布到 x86-64-disk
+        type: boolean
+        default: false
   workflow_call:
-  # schedule:
-  #   - cron: "0 18 * * *"
+    inputs:
+      disk_only:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,10 +27,9 @@ jobs:
       repo_url: https://github.com/immortalwrt/immortalwrt.git
       repo_branch: openwrt-25.12
       config_file: configs/x86-64.config
-      firmware_tag: x86-64
+      firmware_tag: ${{ inputs.disk_only && 'x86-64-disk' || 'x86-64' }}
+      disk_only: ${{ inputs.disk_only }}
       kernel_file: kernel-6.12
       artifact_prefix: x86.64
       manifest_file: immortalwrt-x86-64-generic.manifest
       remove_sqm_scripts_nss: true
-      release_summary: >-
-        这是基于ImmortalWrt主线制作的固件，默认主题为Aurora；该固件在ImmortalWrt的基础上，添加了额外的软件包ddns、upnp、wol、samba4、vlmcsd、autoreboot、uhttpd、frps、frpc、diskman、hd-idle、acme、openlist2、dockerman、gecoosac、wireguard、watchcat、3cat、passwall，并添加了若干工具，具体详见x86-64.config和General.config。

@@ -3,8 +3,6 @@ name: JDCloud-NoWiFi-6.12-ImmortalWrt
 on:
   workflow_dispatch:
   workflow_call:
-  # schedule:
-  #   - cron: "0 18 * * *"
 
 permissions:
   contents: read
@@ -27,5 +25,3 @@ jobs:
       rename_qualcommax_to_nowifi: true
       extra_config: |
         # CONFIG_TESTING_KERNEL is not set
-      release_summary: >-
-        京东云 ImmortalWrt 6.12 NoWiFi 版。
