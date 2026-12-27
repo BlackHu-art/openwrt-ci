@@ -265,7 +265,8 @@ jobs:
       id: packages
       run: |
         mkdir -p artifacts/release
-        if find artifacts/release -type f -name '*.zip' -print -quit | grep -q .; then
+        first_zip="$(find artifacts/release -type f -name '*.zip' -print -quit)"
+        if [ -n "$first_zip" ]; then
           echo "found=true" >> "$GITHUB_OUTPUT"
         else
           echo "found=false" >> "$GITHUB_OUTPUT"
@@ -281,11 +282,8 @@ jobs:
           - Architecture: ${{ inputs.arch }}
           - Package: ${{ inputs.package }}
 
-        Download the matching archive, extract it, then install packages with:
-        \`\`\`
-        apk add --allow-untrusted *.apk
-        opkg install *.ipk
-        \`\`\`
+        下载匹配系统版本和实际包架构的 ZIP。解压后核对 BUILDINFO.json、SHA256SUMS 和软件源依赖。
+        nginx-full 和 nginx-ssl 只选一个，避免一次安装整个目录。固定标签可能包含不同批次的附件。
         EOF
 
     - name: Upload Packages To Release(发布软件包)

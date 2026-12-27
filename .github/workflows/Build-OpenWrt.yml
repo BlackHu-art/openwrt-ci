@@ -43,6 +43,10 @@ on:
         required: false
         type: string
         default: apk
+      extra_config:
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -66,7 +70,7 @@ jobs:
       contents: read
       actions: read
     concurrency:
-      group: openwrt-${{ inputs.artifact_prefix }}-${{ github.ref }}
+      group: openwrt-${{ inputs.artifact_prefix }}-${{ inputs.firmware_tag }}-${{ github.ref }}
       cancel-in-progress: false
     outputs:
       artifact_name: ${{ steps.variables.outputs.artifact_name }}
@@ -171,12 +175,19 @@ jobs:
       id: variables
       env:
         ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
+        FIRMWARE_TAG: ${{ inputs.firmware_tag }}
+        KERNEL_FILE: ${{ inputs.kernel_file }}
+        EXTRA_CONFIG: ${{ inputs.extra_config }}
         CUSTOMIZATION_HASH: ${{ hashFiles('scripts/Roc-script.sh', 'scripts/source-retry.sh', 'configs/General.config', inputs.config_file) }}
         REPO_URL: ${{ inputs.repo_url }}
         REPO_BRANCH: ${{ inputs.repo_branch }}
         CONFIG_FILE: ${{ inputs.config_file }}
       run: |
         cp "$GITHUB_WORKSPACE/$CONFIG_FILE" "$OPENWRT_PATH/.config"
+        if [ -n "$EXTRA_CONFIG" ]; then
+          printf '\n%s\n' "$EXTRA_CONFIG" >> "$OPENWRT_PATH/.config"
+          CUSTOMIZATION_HASH="$(printf '%s\n%s\n' "$CUSTOMIZATION_HASH" "$EXTRA_CONFIG" | sha256sum | cut -d' ' -f1)"
+        fi
         cd "$OPENWRT_PATH"
         make defconfig > /dev/null 2>&1
         SOURCE_REPO="${REPO_URL##*/}"
@@ -189,6 +200,10 @@ jobs:
         CUSTOMIZATION_HASH="${CUSTOMIZATION_HASH:0:7}"
         HASH="${HASH:0:7}"
         CACHE_PREFIX="openwrt-${RUNNER_OS}-${SOURCE_REPO}-${REPO_BRANCH}-${DEVICE_TARGET}-${DEVICE_SUBTARGET}"
+        # Keep even fallback keys separate when one board has two kernel variants.
+        if [ -n "$EXTRA_CONFIG" ]; then
+          CACHE_PREFIX="${CACHE_PREFIX}-${KERNEL_FILE}"
+        fi
         CCACHE_KEY="${CACHE_PREFIX}-ccache-${CACHE_SCOPE}-${CUSTOMIZATION_HASH}-${HASH}"
         CCACHE_RESTORE_PREFIX="${CACHE_PREFIX}-ccache-${CACHE_SCOPE}-${CUSTOMIZATION_HASH}-"
         CCACHE_SCOPE_PREFIX="${CACHE_PREFIX}-ccache-${CACHE_SCOPE}-"
@@ -197,7 +212,7 @@ jobs:
         STAGING_RESTORE_PREFIX="${CACHE_PREFIX}-staging-${CACHE_SCOPE}-${CUSTOMIZATION_HASH}-"
         STAGING_SCOPE_PREFIX="${CACHE_PREFIX}-staging-${CACHE_SCOPE}-"
         STAGING_FALLBACK_PREFIX="${CACHE_PREFIX}-staging-"
-        ARTIFACT_NAME="firmware-${ARTIFACT_PREFIX}"
+        ARTIFACT_NAME="firmware-${FIRMWARE_TAG}-${ARTIFACT_PREFIX}"
         {
           echo "CCACHE_KEY=$CCACHE_KEY"
           echo "CCACHE_RESTORE_PREFIX=$CCACHE_RESTORE_PREFIX"
@@ -265,8 +280,12 @@ jobs:
     - name: Download DL Package(下载DL软件包)
       env:
         CONFIG_FILE: ${{ inputs.config_file }}
+        EXTRA_CONFIG: ${{ inputs.extra_config }}
       run: |
         cat "$GITHUB_WORKSPACE/$CONFIG_FILE" "$GITHUB_WORKSPACE/$GENERAL_CONFIG_FILE" > "$OPENWRT_PATH/.config"
+        if [ -n "$EXTRA_CONFIG" ]; then
+          printf '\n%s\n' "$EXTRA_CONFIG" >> "$OPENWRT_PATH/.config"
+        fi
         cd "$OPENWRT_PATH"
         if [ "${{ inputs.remove_sqm_scripts_nss }}" = "true" ]; then
           sed -i '/CONFIG_PACKAGE_sqm-scripts-nss=y/d' .config
@@ -316,6 +335,8 @@ jobs:
       id: organize
       env:
         ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
+        CONFIG_FILE: ${{ inputs.config_file }}
+        EXPECTED_KERNEL: ${{ steps.source.outputs.version_kernel }}
         MANIFEST_FILE: ${{ inputs.manifest_file }}
         PACKAGE_EXTENSION: ${{ inputs.package_extension }}
       run: |
@@ -341,12 +362,16 @@ jobs:
           exit 1
         fi
         tar -zcf "$ARTIFACT_PREFIX.Packages.tar.gz" packages
+        image_prefix="${MANIFEST_FILE%.manifest}"
         if [ "${{ inputs.rename_qualcommax_to_nowifi }}" = "true" ]; then
+          image_prefix="${image_prefix//qualcommax/nowifi}"
           for file in *qualcommax*.bin; do
             [ -e "$file" ] || continue
             mv "$file" "${file//qualcommax/nowifi}"
           done
         fi
+        bash "$GITHUB_WORKSPACE/scripts/check-firmware.sh" \
+          "$GITHUB_WORKSPACE/$CONFIG_FILE" "$ARTIFACT_PREFIX" "$image_prefix" "$EXPECTED_KERNEL"
         third_party_sources="$OPENWRT_PATH/third-party-sources.txt"
         if [ ! -s "$third_party_sources" ]; then
           echo "Error: third-party source revision file was not generated: $third_party_sources" >&2
@@ -354,6 +379,10 @@ jobs:
         fi
         cp "$third_party_sources" "$ARTIFACT_PREFIX.third-party-sources.txt"
         rm -rf packages feeds.buildinfo version.buildinfo sha256sums profiles.json
+        checksums="$(mktemp "$RUNNER_TEMP/firmware-sha256.XXXXXX")"
+        find . -maxdepth 1 -type f ! -name "$ARTIFACT_PREFIX.sha256sums" -printf '%f\0' \
+          | LC_ALL=C sort -z | xargs -0 sha256sum > "$checksums"
+        mv "$checksums" "$ARTIFACT_PREFIX.sha256sums"
         echo "firmware_path=$PWD" >> "$GITHUB_OUTPUT"
 
     - name: Upload Firmware Artifact(上传固件产物)
@@ -373,7 +402,7 @@ jobs:
       contents: write
       actions: read
     concurrency:
-      group: openwrt-release-${{ github.repository }}-${{ inputs.artifact_prefix }}
+      group: openwrt-release-${{ github.repository }}-${{ inputs.firmware_tag }}
       cancel-in-progress: false
 
     steps:
@@ -389,21 +418,50 @@ jobs:
         path: artifacts/firmware
 
     - name: Prepare Release Body
+      env:
+        FIRMWARE_TAG: ${{ inputs.firmware_tag }}
+        ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
+        KERNEL: ${{ needs.Build.outputs.version_kernel }}
       run: |
         ln -sfn "$PWD/artifacts/firmware" firmware
-        PLUGINS=$(grep -h -oP "luci-app(-[a-zA-Z0-9]{1,}){1,}" ./firmware/*.manifest 2>/dev/null \
+        (cd firmware && sha256sum -c "$ARTIFACT_PREFIX.sha256sums")
+        # Both JDCloud variants publish to the same tag. Keep their instructions
+        # identical even when only one of them is rebuilt.
+        if [[ "$FIRMWARE_TAG" == JDCloud* ]]; then
+          cat > release_body.txt <<EOF
+        **ImmortalWrt · $FIRMWARE_TAG · Linux $KERNEL**
+
+        管理地址 10.0.0.1。请按型号和文件名前缀选取固件，核对对应附件的更新时间。
+
+        | 版本 | 文件名标识 | 支持型号 | 配置、软件清单及校验文件前缀 |
+        |---|---|---|---|
+        | 普通版 | qualcommax | RE-CS-02、RE-SS-01 | Arthur.Athena |
+        | NoWiFi 版 | nowifi | RE-CS-02、RE-SS-01、RE-CS-07 | Arthur.Athena.Taiyi.NoWiFi |
+
+        各版本有独立的 .config、.manifest 和 .sha256sums。请以对应校验清单中的文件为准。
+        EOF
+          exit 0
+        fi
+        distribution=LibWrt
+        note=""
+        if [ "$FIRMWARE_TAG" = x86-64 ]; then
+          distribution=ImmortalWrt
+        elif [ "$FIRMWARE_TAG" = IPQ60XX ]; then
+          note="Mango-DVK 受分区容量限制，未内置 FRP、Samba 和 PassWall 相关组件。"
+        fi
+        PLUGINS=$(awk '$1 ~ /^luci-app-/ {print $1}' ./firmware/*.manifest \
           | sort -u \
           | paste - - - \
           | awk '{printf "%-28s %-28s %-28s\n",$1,$2,$3}')
         cat > release_body.txt <<EOF
-        **This is 🚀 LibWrt Cloud Build OpenWrt Firmware for ${{ inputs.firmware_tag }}**
-          - 🔧 Kernel Version: ${{ needs.Build.outputs.version_kernel }}
-          - 🌐 LAN IP: 10.0.0.1
-          - 🔑 Default Password: none
-          - 🚀 WiFi Name: LibWrt
-          - 📶 WiFi Password: 12345678
+        **$distribution · $FIRMWARE_TAG · Linux $KERNEL**
 
-        🧩 Installed Plugins:
+        管理地址 10.0.0.1。请按 $ARTIFACT_PREFIX.sha256sums 选择和核对本轮文件。
+        [构建记录]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
+
+        $note
+
+        软件清单（按机型可能有所差异）
         \`\`\`
         $PLUGINS
         \`\`\`

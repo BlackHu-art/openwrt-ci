@@ -8,6 +8,7 @@
 - **本固件禁止用于任何商业用途，请务必严格遵守国家互联网使用相关法律规定！**
 
 ## 项目说明
+- [固件下载](https://github.com/BlackHu-art/openwrt-ci/releases) · [独立软件包](https://github.com/BlackHu-art/openwrt-ci/releases/tag/Packages) · [构建记录](https://github.com/BlackHu-art/openwrt-ci/actions) · [反馈问题](https://github.com/BlackHu-art/openwrt-ci/issues)
 - 默认管理地址：**`10.0.0.1`**，默认用户：**`root`**，默认密码：**`none`**
 - [云编译来源](https://github.com/haiibo/OpenWrt) [视频教程](https://www.youtube.com/watch?v=6j4ofS0GT38) [问题合集](https://github.com/LiBwrt/openwrt-6.x/issues)
 
@@ -17,16 +18,19 @@
 - `LibWrt` 因为 DTS 更为丰富，所以支持更多的机型。
 
 ## 定制固件
+- [京东云](https://github.com/BlackHu-art/openwrt-ci/releases/tag/JDCloud) 普通版和 NoWiFi 版默认使用 6.18 内核。文件名含 `qualcommax` 的是普通版，含 `nowifi` 的是 NoWiFi 版。6.12 内核可单独手动编译，使用独立的 `JDCloud-6.12` 标签。
+- [IPQ60XX](https://github.com/BlackHu-art/openwrt-ci/releases/tag/IPQ60XX)、[IPQ807X](https://github.com/BlackHu-art/openwrt-ci/releases/tag/IPQ807X) 和 [x86-64](https://github.com/BlackHu-art/openwrt-ci/releases/tag/x86-64) 使用 6.12 内核。Mango-DVK 的镜像容量有限，仅该机型去掉 FRP、Samba 和 PassWall 相关组件。
+- [Trigger-All-Workflows](https://github.com/BlackHu-art/openwrt-ci/actions/workflows/Trigger-All-Workflows.yml) 默认包含五组固件和独立软件包。只需要五组固件时，取消 `Build-Packages`，保留两项额外的 6.12 京东云构建为未选中状态。
 - 首先要登录 Github 账号，然后 fork 此项目到你自己的 Github 仓库。
 - 修改 `configs` 目录对应的文件添加或删除插件，或者上传自己的 `xx.config` 配置文件。
-- 不需要的软件包请把 `y` 改成 `n` ，仅在前面添加 `#` 是无效的。
+- 不需要的软件包可用 `CONFIG_PACKAGE_包名=n` 或 `# CONFIG_PACKAGE_包名 is not set`。同时检查公共配置和设备专用软件包列表。
 - 插件对应名称及功能请参考恩山网友帖子：[OpenWrt软件包全量解释](https://www.right.com.cn/FORUM/forum.php?mod=viewthread&tid=8384897)。
 - 如需修改默认 IP、添加或删除插件包以及一些其他设置请在 `scripts/Roc-script.sh` 文件内修改。
 - 固件构建会按设备配置和 `configs/General.config` 拉取实际启用的第三方软件包，并统一更新共用的 Go 工具包；各仓库均使用对应分支的最新提交。
 - 每次固件构建都会记录第三方仓库的实际分支和 commit，并在 Release 中附带 `<固件前缀>.third-party-sources.txt` 供核对；该记录文件不会写入固件。
 - miniupnpd 使用 ImmortalWrt packages `master` 的最新版本；上游已通过 [`e765fb8`](https://github.com/immortalwrt/packages/commit/e765fb8870b5911992eb4b5a1624ad451e42f4a8) 正式修复 2.3.11 的补丁兼容问题，本仓库已移除临时移植及其检查脚本。可运行 `bash tests/miniupnpd-patches.test.sh` 验证固件加载路径和真实源码补丁序列。
 - 添加或修改 `xx.yml` 文件，最后点击 `Actions` 运行要编译的 `workflow` 即可开始编译。
-- 编译大概需要 1-2 小时，编译完成后在仓库主页 [Releases](https://github.com/laipeng668/openwrt-ci-roc/releases) 对应 Tag 标签内下载固件。
+- 编译完成后在本仓库 [Releases](https://github.com/BlackHu-art/openwrt-ci/releases) 对应标签内下载。固定标签会保留历史文件，请核对当前版本的 `*.sha256sums` 清单和附件更新时间。
 
 ## 单独编译软件包
 - 点击 `Actions` 运行 `Build-Packages`，`sdk_version` 可选择 `ALL` 同时编译全部版本，或选择 `main` 主线 snapshots、`23.05`、`24.10`、`25.12` 系列的最新稳定版 SDK。
@@ -49,7 +53,8 @@
   - `https://github.com/jerrykuku/luci-app-argon-config` 的 `master` 分支：`luci-app-argon-config`
   - `https://github.com/eamonxg/luci-theme-aurora` 的 `master` 分支：`luci-theme-aurora`
   - `https://github.com/eamonxg/luci-app-aurora-config` 的 `master` 分支：`luci-app-aurora-config`
-- 编译产物会按 `<SDK>-<软件包>-<架构>.zip` 分组打包，上传到本次 workflow 的 `Artifacts`，并发布到 `Packages` 这个 [Releases](https://github.com/laipeng668/openwrt-ci-roc/releases/tag/Packages)；普通分组内的 `.apk/.ipk` 文件也使用对应架构后缀。`luci-theme-argon` 和 `luci-theme-aurora` 是通用主题包，使用 `all` 架构后缀，`arch=ALL` 时各自只保留一份。下载后先解压，`apk` 使用 `apk add --allow-untrusted *.apk` 安装，`ipk` 使用 `opkg install *.ipk` 安装。
+- 编译产物按 `<SDK>-<软件包>-<架构>.zip` 分组，上传到本次运行的 `Artifacts` 和 [Packages 发布页](https://github.com/BlackHu-art/openwrt-ci/releases/tag/Packages)。`luci-theme-argon` 和 `luci-theme-aurora` 使用 `all` 架构后缀，`arch=ALL` 时各自只保留一份。
+- 解压后请核对实际包架构、版本和依赖。`aarch64` 是分组名称。**nginx-full 和 nginx-ssl 只选一个**，避免把解压目录内的安装包全部选中。
 - 编译矩阵中部分任务失败时，工作流仍会把其他成功任务的产物发布到 `Packages` Release；如果没有任何成功产物，则跳过 Release 上传。用户主动取消工作流时不会继续发布。
 - 单个矩阵内的软件包会独立记录编译结果；部分软件包失败时，已成功的软件包仍会打包上传，同时该矩阵任务保持失败状态。每个 ZIP 内包含 `BUILDINFO.json` 和 `SHA256SUMS`，用于核对 SDK、源码版本、编译结果和文件哈希。
 

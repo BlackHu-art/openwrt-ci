@@ -1,0 +1,30 @@
+name: JDCloud-6.12-ImmortalWrt
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  # schedule:
+  #   - cron: "0 18 * * *"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  Build:
+    uses: ./.github/workflows/Build-OpenWrt.yml
+    permissions:
+      contents: write
+      actions: write
+    with:
+      repo_url: https://github.com/laipeng668/immortalwrt.git
+      repo_branch: openwrt-25.12
+      config_file: configs/JDCloud.config
+      firmware_tag: JDCloud-6.12
+      kernel_file: kernel-6.12
+      artifact_prefix: Arthur.Athena
+      manifest_file: immortalwrt-qualcommax-ipq60xx.manifest
+      extra_config: |
+        # CONFIG_TESTING_KERNEL is not set
+      release_summary: >-
+        京东云 ImmortalWrt 6.12 普通版。
