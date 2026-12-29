@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import json
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,7 +17,7 @@ SOURCE = "a" * 40
 WORKFLOW = "b" * 40
 ENV = {"GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": WORKFLOW,
        "GITHUB_REPOSITORY": "test/project", "SOURCE_SHA": SOURCE, "RUNNER_OS": "Linux",
-       "RUNNER_ARCH": "X64", "ARTIFACT_PREFIX": "IPQ60XX", "FIRMWARE_TAG": "IPQ60XX",
+       "RUNNER_ARCH": "X64", "ARTIFACT_PREFIX": "IPQ60XX", "FIRMWARE_GROUP": "IPQ60XX",
        "REPO_URL": "https://github.com/test/source.git", "REPO_BRANCH": "nss",
        "EXPECTED_KERNEL": "6.12.122", "KERNEL_FILE": "kernel-6.12", "CUSTOMIZATION_HASH": "abc"}
 ROUTER = "CONFIG_TARGET_DEVICE_qualcommax_ipq60xx_DEVICE_test-router=y"
@@ -80,6 +81,31 @@ class FirmwareTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No supported"):
             inspect_config("", CONFIG, False)
 
+    def test_republish_binds_new_tag_only_after_verifying_source_and_inventory(self):
+        from scripts.publish_release import publish_firmware
+        from scripts.sources import revision
+        url, branch = "https://github.com/laipeng668/LibWrt.git", "25.12-nss"
+        plugin = "https://github.com/laipeng668/packages"
+        self.files.joinpath("IPQ60XX.third-party-sources.txt").write_text(
+            f"Repository\tBranch\tCommit\n{plugin}\tmaster\t{revision('plugins', plugin, 'master')}\n")
+        with patch.dict("os.environ", REPO_URL=url, REPO_BRANCH=branch, CONFIG_FILE=str(self.request),
+                        SOURCE_SHA=revision("firmware", url, branch)), patch("scripts.publish_release.publish") as post:
+            original = create_index(self.files, "IPQ60XX", "libwrt-qualcommax-ipq60xx", self.request)
+            with patch.dict("os.environ", REPO_BRANCH="unreviewed"), self.assertRaises(ValueError):
+                publish_firmware(None, self.files)
+            post.assert_not_called()
+            with patch.dict("os.environ", GITHUB_RUN_ATTEMPT="2"):
+                publish_firmware(None, self.files)
+                public = verify_index(self.files, "IPQ60XX", "IPQ60XX")
+            post.assert_called_once()
+            self.assertEqual(original["files"], public["files"])
+            self.assertEqual(public["run_attempt"], "1")
+            self.assertEqual(public["publish_attempt"], "2")
+            self.assertEqual(public["tag"], post.call_args.args[2])
+            self.assertIn("-r42-a2-", public["tag"])
+            self.assertIn("/download/" + public["tag"] + "/", post.call_args.args[3][1])
+            self.assertEqual(json.loads((self.files / "IPQ60XX.index.json").read_text()), public)
+
     def test_cache_changes_for_incompatible_inputs(self):
         def keys(**env):
             with patch.dict("os.environ", env):
@@ -88,7 +114,7 @@ class FirmwareTest(unittest.TestCase):
         source = keys(SOURCE_SHA="d" * 40)
         self.assertNotEqual(source["staging_key"], base["staging_key"])
         self.assertEqual(source["ccache_prefix"], base["ccache_prefix"])
-        for other in [keys(EXPECTED_KERNEL="6.18.68"), keys(FIRMWARE_TAG="other"),
+        for other in [keys(EXPECTED_KERNEL="6.18.68"), keys(FIRMWARE_GROUP="other"),
                       keys(ARTIFACT_PREFIX="NoWiFi"), keys(REPO_URL="https://example.org/alt.git"),
                       keys(REPO_BRANCH="other"), keys(RUNNER_ARCH="ARM64")]:
             self.assertNotEqual(other["ccache_prefix"], base["ccache_prefix"])

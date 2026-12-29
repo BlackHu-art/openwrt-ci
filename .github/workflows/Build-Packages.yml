@@ -161,6 +161,7 @@ jobs:
         OPENWRT_TARGET: ${{ matrix.openwrt_target }}
         OPENWRT_SUBTARGET: ${{ matrix.openwrt_subtarget }}
         OPENWRT_TARGET_PROFILE: ${{ matrix.openwrt_target_profile }}
+        OPENWRT_SOURCE_LOCK: ${{ github.workspace }}/scripts/sources.py
         PACKAGE_CONFIG_FILES: ${{ matrix.config_files }}
         PACKAGE_ARCH_NAME: ${{ matrix.name }}
         PACKAGE_SELECTED_ARCH: ${{ inputs.arch }}
@@ -179,33 +180,26 @@ jobs:
       if: ${{ always() && !cancelled() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: sdk-report-${{ matrix.sdk_version }}-${{ matrix.name }}
+        name: sdk-report-${{ matrix.sdk_version }}-${{ matrix.name }}-a${{ github.run_attempt }}
         path: ${{ runner.temp }}/package-report.json
         if-no-files-found: ignore
-        overwrite: true
         retention-days: 7
 
     - name: Upload Complete Packages(只上传完整软件包)
-      if: ${{ always() && !cancelled() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: ${{ matrix.sdk_version }}-Packages-${{ matrix.name }}
+        name: ${{ matrix.sdk_version }}-Packages-${{ matrix.name }}-a${{ github.run_attempt }}
         path: artifacts/packages/*.zip
-        if-no-files-found: warn
+        if-no-files-found: error
         compression-level: 0
-        overwrite: true
         retention-days: 7
 
   Release:
     runs-on: ubuntu-24.04
     needs: Build
-    if: ${{ always() && !cancelled() }}
     permissions:
       contents: write
       actions: read
-    concurrency:
-      group: openwrt-release-${{ github.repository }}-Packages
-      cancel-in-progress: false
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -216,7 +210,8 @@ jobs:
       with:
         pattern: '*-Packages-*'
         path: artifacts/release
-        merge-multiple: true
+        merge-multiple: false
+        digest-mismatch: error
 
     - name: Verify And Publish Packages(复核分组并发布)
       env:

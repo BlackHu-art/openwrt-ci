@@ -18,7 +18,7 @@ jobs:
       repo_url: https://github.com/laipeng668/immortalwrt.git
       repo_branch: openwrt-25.12
       config_file: configs/JDCloud.config
-      firmware_tag: JDCloud-6.12
+      firmware_group: JDCloud-6.12
       kernel_file: kernel-6.12
       artifact_prefix: Arthur.Athena
       manifest_file: immortalwrt-qualcommax-ipq60xx.manifest

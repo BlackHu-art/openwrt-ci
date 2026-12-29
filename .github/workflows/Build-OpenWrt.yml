@@ -12,7 +12,7 @@ on:
       config_file:
         required: true
         type: string
-      firmware_tag:
+      firmware_group:
         required: true
         type: string
       kernel_file:
@@ -58,13 +58,14 @@ env:
   DIY_SCRIPT: scripts/Roc-script.sh
   OPENWRT_PATH: /mnt/openwrt
   TZ: Asia/Shanghai
-  FIRMWARE_TAG: ${{ inputs.firmware_tag }}
+  FIRMWARE_GROUP: ${{ inputs.firmware_group }}
   ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
   CONFIG_FILE: ${{ inputs.config_file }}
   DISK_ONLY: ${{ inputs.disk_only }}
   REPO_URL: ${{ inputs.repo_url }}
   REPO_BRANCH: ${{ inputs.repo_branch }}
   KERNEL_FILE: ${{ inputs.kernel_file }}
+  OPENWRT_SOURCE_LOCK: ${{ github.workspace }}/scripts/sources.py
 
 jobs:
   Build:
@@ -74,7 +75,7 @@ jobs:
       contents: read
       actions: read
     concurrency:
-      group: openwrt-${{ inputs.artifact_prefix }}-${{ inputs.firmware_tag }}-${{ github.ref }}
+      group: openwrt-${{ inputs.artifact_prefix }}-${{ inputs.firmware_group }}-${{ github.ref }}
       cancel-in-progress: false
     outputs:
       artifact_name: ${{ steps.variables.outputs.artifact_name }}
@@ -129,8 +130,9 @@ jobs:
         df -hT "$GITHUB_WORKSPACE"
         sudo mkdir -p "$OPENWRT_PATH"
         sudo chown -R "$(id -u):$(id -g)" "$OPENWRT_PATH"
+        source "$GITHUB_WORKSPACE/scripts/source-retry.sh"
         for attempt in 1 2 3; do
-          if git clone --depth 1 -b "$REPO_BRANCH" --single-branch "$REPO_URL" "$OPENWRT_PATH"; then
+          if SOURCE_KIND=firmware clone_source "$OPENWRT_PATH" "$REPO_URL" "$REPO_BRANCH"; then
             break
           fi
           if [ "$attempt" -eq 3 ]; then
@@ -173,6 +175,7 @@ jobs:
       run: |
         cd "$OPENWRT_PATH"
         source "$GITHUB_WORKSPACE/scripts/source-retry.sh"
+        python3 "$OPENWRT_SOURCE_LOCK" feeds feeds.conf.default > feeds.conf
         update_feeds_with_retry
 
     - name: Load Custom Configuration(加载自定义配置)
@@ -317,7 +320,6 @@ jobs:
         path: ${{ steps.organize.outputs.firmware_path }}/*
         if-no-files-found: error
         compression-level: 0
-        overwrite: true
         retention-days: 3
 
   Release:
@@ -326,10 +328,6 @@ jobs:
     permissions:
       contents: write
       actions: read
-    concurrency:
-      group: openwrt-release-${{ github.repository }}-${{ inputs.firmware_tag }}
-      cancel-in-progress: false
-
     steps:
     - name: Checkout Release Helper(检出发布辅助脚本)
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -341,6 +339,7 @@ jobs:
       with:
         name: ${{ needs.Build.outputs.artifact_name }}
         path: artifacts/firmware
+        digest-mismatch: error
 
     - name: Verify And Publish Firmware(核对清单并发布固件)
       env:

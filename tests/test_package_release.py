@@ -7,9 +7,14 @@ from zipfile import ZipFile
 
 from scripts.package_release import verify_archive
 from scripts.sdk_packages import digest, plan, write_archive
+from scripts.sources import revision
+
+SOURCE = {"name": "packages-master", "repository": "https://github.com/laipeng668/packages", "ref": "master"}
+SOURCE["commit"] = revision("plugins", SOURCE["repository"], SOURCE["ref"])
 
 
-@patch.dict("os.environ", GITHUB_RUN_ID="42", GITHUB_SHA="a" * 40)
+@patch.dict("os.environ", GITHUB_RUN_ID="42", GITHUB_SHA="a" * 40, GITHUB_RUN_ATTEMPT="1",
+            GITHUB_REPOSITORY="test/project")
 class PackageReleaseTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -22,10 +27,14 @@ class PackageReleaseTest(unittest.TestCase):
     def archive(self, group, pkgs):
         groups, targets = plan(group, "x86-64", "ALL", set(pkgs), set(pkgs))
         results = [{"target": t, "status": "success", "exit_code": 0} for t in targets]
-        info = {"schema_version": 2, "sdk": {"version": "main", "target": "x86", "subtarget": "64", "profile": ""},
-                "github": {"run_id": "42", "run_attempt": "1"}, "repository": {"commit": "a" * 40},
-                "build": {"package_arch_name": "x86-64", "compile_results": results}}
+        info = {"schema_version": 2, "sdk": {"version": "main", "target": "x86", "subtarget": "64", "profile": "",
+                                           "sha256": "b"*64},
+                "github": {"run_id": "42", "run_attempt": "1"},
+                "repository": {"commit": "a" * 40, "url": "https://github.com/test/project"},
+                "build": {"package_arch_name": "x86-64", "compile_results": results,
+                          "package_selection": group, "package_selected_arch": "x86-64"}}
         members = []
+        info["sources"] = [SOURCE]
         for pkg in pkgs:
             file = self.out / f"{pkg}-1.0-r1.apk"
             file.write_bytes(b"pkg")
@@ -87,22 +96,98 @@ class PackageReleaseTest(unittest.TestCase):
             verify_archive(self.path)
 
     @patch.dict("os.environ", SELECTED_PACKAGE="ALL", SELECTED_SDK_VERSION="main", SELECTED_ARCH="ALL")
-    def test_publish_only_intact_groups_and_report_missing(self):
-        from unittest.mock import Mock
-
+    def test_incomplete_batch_makes_no_release(self):
         from scripts.publish_release import publish_packages
+        batch = self.root / "downloads"
+        row = batch / "main-Packages-x86-64-a1"
+        row.mkdir(parents=True)
+        self.path.rename(row / self.path.name)
+        with patch("scripts.publish_release.publish") as mock:
+            with self.assertRaisesRegex(ValueError, "Missing SDK artifacts"):
+                publish_packages(None, batch)
+            mock.assert_not_called()
+        self.assertFalse((batch / "verified").exists())
+
+    @patch.dict("os.environ", SELECTED_PACKAGE="nginx", SELECTED_SDK_VERSION="main", SELECTED_ARCH="x86-64",
+                GITHUB_RUN_ATTEMPT="2")
+    def test_release_retry_uses_one_complete_row_and_preserves_build_attempt(self):
+        from scripts.publish_release import publish_packages
+        batch = self.root / "downloads"
+        row = batch / "main-Packages-x86-64-a1"
+        row.mkdir(parents=True)
         valid = self.archive("nginx", ["nginx-full", "nginx-ssl"])
-        self.path.write_bytes(b"broken ZIP")
-        mock = Mock()
-        with patch("scripts.publish_release.publish", mock), self.assertRaises(SystemExit):
-            publish_packages(None, self.root)
-        mock.assert_called_once()
-        index = json.loads((self.root / "Packages.index.json").read_text())
+        valid.rename(row / valid.name)
+        newer = batch / "main-Packages-x86-64-a2"
+        newer.mkdir()
+        with patch("scripts.publish_release.publish") as mock:
+            with self.assertRaisesRegex(ValueError, "Incomplete SDK batch"):
+                publish_packages(None, batch)
+            mock.assert_not_called()
+            newer.rmdir()
+            publish_packages(None, batch)
+            mock.assert_called_once()
+        index = json.loads((batch / "verified/Packages.index.json").read_text())
         self.assertEqual(list(index["files"]), [valid.name])
-        self.assertEqual(index["files"][valid.name]["sha256"], digest(valid.read_bytes()))
-        self.assertIn(self.path.name, index["missing"])
+        self.assertEqual(index["files"][valid.name]["run_attempt"], "1")
+        self.assertEqual(index["publish_attempt"], "2")
+        self.assertIn("-r42-a2-", index["tag"])
+        self.assertFalse(index["missing"])
 
     def test_reject_different_sdk(self):
         self.change_archive(lambda data, info: info["sdk"].update(target="qualcommax"))
         with self.assertRaises(ValueError):
             verify_archive(self.path)
+
+    @patch.dict("os.environ", SELECTED_PACKAGE="nginx", SELECTED_SDK_VERSION="main", SELECTED_ARCH="x86-64")
+    def test_flat_single_artifact_download(self):
+        from scripts.publish_release import publish_packages
+        batch = self.root / "downloads"
+        batch.mkdir()
+        valid = self.archive("nginx", ["nginx-full", "nginx-ssl"])
+        valid.rename(batch / valid.name)
+        with patch("scripts.publish_release.publish") as mock:
+            publish_packages(None, batch)
+            mock.assert_called_once()
+        self.assertIn("-r42-a1-", mock.call_args.args[2])
+        self.assertEqual((batch / "verified" / valid.name).read_bytes(), (batch / valid.name).read_bytes())
+
+    @patch.dict("os.environ", SELECTED_PACKAGE="ALL", SELECTED_SDK_VERSION="ALL", SELECTED_ARCH="ALL",
+                GITHUB_RUN_ATTEMPT="2")
+    def test_full_matrix_includes_each_combination_once_on_partial_retry(self):
+        from scripts.build_matrix import matrix
+        from scripts.publish_release import publish_packages
+        from scripts.sdk_packages import enabled
+
+        batch = self.root / "downloads"
+        for row in matrix("ALL", "ALL", "ALL")["include"]:
+            version, arch = row["sdk_version"], row["name"]
+            attempt = "2" if (version, arch) == ("main", "aarch64") else "1"
+            dest = batch / f"{version}-Packages-{arch}-a{attempt}"
+            dest.mkdir(parents=True)
+            config = set().union(*(enabled(Path(f)) for f in row["config_files"].split()))
+            groups, targets = plan("all", arch, "ALL", config, config)
+            info = {
+                "schema_version": 2, "sources": [SOURCE],
+                "repository": {"commit": "a"*40, "url": "https://github.com/test/project"},
+                "github": {"run_id": "42", "run_attempt": attempt},
+                "sdk": {"version": version, "target": row["openwrt_target"], "subtarget": row["openwrt_subtarget"],
+                        "profile": row["openwrt_target_profile"], "sha256": "c"*64},
+                "build": {"package_arch_name": arch, "package_selected_arch": "ALL", "package_selection": "all",
+                          "compile_results": [{"target": t, "status": "success", "exit_code": 0} for t in targets]},
+            }
+            for name, spec in groups.items():
+                members = []
+                for pkg in spec["required"]:
+                    suffix = f"_1.0_{arch}.ipk" if version in ("23.05", "24.10") else "-1.0.apk"
+                    f = self.root / arch / "base" / (pkg + suffix)
+                    f.parent.mkdir(parents=True, exist_ok=True)
+                    f.write_bytes(b"package")
+                    members.append((pkg, f))
+                write_archive(dest, info, name, spec, members)
+        with patch("scripts.publish_release.publish") as mock:
+            publish_packages(None, batch)
+            mock.assert_called_once()
+        index = json.loads((batch / "verified/Packages.index.json").read_text())
+        self.assertEqual(len(index["files"]), 56)
+        self.assertEqual(sum(item["run_attempt"] == "2" for item in index["files"].values()), 6)
+        self.assertIn("sdk-full-", index["tag"])

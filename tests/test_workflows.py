@@ -45,3 +45,24 @@ class WorkflowTest(unittest.TestCase):
             for action in re.findall(r"uses: (\S+)", path.read_text()):
                 if not action.startswith("./"):
                     self.assertRegex(action, r"^[\w/-]+@[0-9a-f]{40}$")
+
+    def test_release_jobs_require_complete_builds_and_preserve_artifacts(self):
+        from scripts.release_tags import GROUPS
+        groups = set()
+        for path in ROOT.glob("*-ImmortalWrt.yml"):
+            if path.name.startswith("JDCloud"):
+                group = re.search(r"firmware_group: (\S+)", path.read_text())[1]
+                prefix, series = GROUPS[group]
+                self.assertIn(f"kernel_file: kernel-{series}", path.read_text())
+                self.assertIn(f"artifact_prefix: {prefix}", path.read_text())
+                groups.add(group)
+        self.assertEqual(len(groups), 4)
+        for name in ("Build-Packages", "Build-OpenWrt"):
+            text = (ROOT / f"{name}.yml").read_text()
+            job = text.split("\n  Release:\n")[1].split("\n  Cleanup:\n")[0]
+            self.assertIn("needs: Build", job)
+            self.assertIn("digest-mismatch: error", job)
+            self.assertNotIn("always()", job)
+            self.assertNotIn("overwrite: true", text)
+            self.assertNotIn("firmware_tag:", text)
+            self.assertNotIn("merge-multiple: true", text)

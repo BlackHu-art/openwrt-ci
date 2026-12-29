@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       disk_only:
-        description: 只构建常用磁盘镜像，独立发布到 x86-64-disk
+        description: 只构建常用磁盘镜像，按 x86-64-disk 分组独立发布
         type: boolean
         default: false
   workflow_call:
@@ -27,7 +27,7 @@ jobs:
       repo_url: https://github.com/immortalwrt/immortalwrt.git
       repo_branch: openwrt-25.12
       config_file: configs/x86-64.config
-      firmware_tag: ${{ inputs.disk_only && 'x86-64-disk' || 'x86-64' }}
+      firmware_group: ${{ inputs.disk_only && 'x86-64-disk' || 'x86-64' }}
       disk_only: ${{ inputs.disk_only }}
       kernel_file: kernel-6.12
       artifact_prefix: x86.64

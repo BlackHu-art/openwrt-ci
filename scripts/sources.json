@@ -1,0 +1,36 @@
+{
+  "firmware": {
+    "https://github.com/laipeng668/LibWrt@25.12-nss": "9a3d1a960d4bf751933c377cf7f2197e4f060a30",
+    "https://github.com/laipeng668/immortalwrt@openwrt-25.12": "88d877f4e884dd79b022001a561353f566b62c04",
+    "https://github.com/immortalwrt/immortalwrt@openwrt-25.12": "8ad73ba681cad9344e94cd4ca2093d681fe28471"
+  },
+  "feeds": {
+    "https://github.com/laipeng668/nss-packages@NSS-LibWrt": "f9cb6823d1f182990a3bf508af0999ce3f241305",
+    "https://github.com/qosmio/sqm-scripts-nss@HEAD": "4b4ed8639229be5e70cf94b73cdf7dbc09e66d5d",
+    "https://github.com/immortalwrt/packages@openwrt-25.12": "d9d90fbce5d96da98e82d631cdc9601fca70882b",
+    "https://github.com/immortalwrt/luci@openwrt-25.12": "5dac2a419ba34bf1c300a7aa54e0afc09489515d",
+    "https://github.com/openwrt/routing@openwrt-25.12": "373928afa46e63cbe273d037397b7ba52a47fb23",
+    "https://github.com/openwrt/telephony@openwrt-25.12": "c58ec5a6703966dcccb53d0919698c8aba3a9ef5",
+    "https://github.com/openwrt/video@openwrt-25.12": "094bf58da6682f895255a35a84349a79dab4bf95",
+    "https://github.com/laipeng668/nss-packages@HEAD": "2c633f373f6baf336a31e2e7bddda1e38f7e8827"
+  },
+  "plugins": {
+    "https://github.com/NONGFAH/luci-app-athena-led@main": "f8eeb3119008ac0e429fc642c125512f9253ec1b",
+    "https://github.com/Openwrt-Passwall/openwrt-passwall-packages@main": "1d5eb4870e805bfac8a6ba22f88de62a1975de6f",
+    "https://github.com/Openwrt-Passwall/openwrt-passwall@main": "1d248b9247e73462f8d692c3e2b812e9f0d9cf27",
+    "https://github.com/eamonxg/luci-app-aurora-config@master": "a5299ce0144859f47683ec3bc40805bf616f534f",
+    "https://github.com/eamonxg/luci-theme-aurora@master": "1e0488f3e521e965a18e6ee7735085f01dd07019",
+    "https://github.com/gdy666/luci-app-lucky@main": "6a45642e369c70d8eb4ecb7aba092e2787d42dfb",
+    "https://github.com/immortalwrt/luci@master": "d350e7c51abb1a82488bc9c90ba65e4c5604e8b9",
+    "https://github.com/immortalwrt/packages@master": "2ae29a3b91592a597af54299b48e99dd47d888fd",
+    "https://github.com/jerrykuku/luci-app-argon-config@master": "9f096c916c16be8075610dd137d3b18982f81f1e",
+    "https://github.com/jerrykuku/luci-theme-argon@master": "2480bac3c54b6dddcbef463b7bb106230deac9ae",
+    "https://github.com/laipeng668/luci-app-gecoosac@main": "2c406733bac34d1ee554aa103f6a76c1b535e0a6",
+    "https://github.com/laipeng668/luci-app-openlist2@main": "1c84e0ce7435234240643b6ec5230678347ada28",
+    "https://github.com/laipeng668/luci@frp": "fdce52e96e2876524168d2ce56cf569ec4f43c6c",
+    "https://github.com/laipeng668/luci@master": "00ed8fab65c7da9ed720dbdf524ddca5b6d310fe",
+    "https://github.com/laipeng668/packages@frp-binary": "3e2f129a40ff8edff3ef61e8439f7356dece9e14",
+    "https://github.com/laipeng668/packages@master": "c41299051b15e983ca8f70dc02b59645c290ec32",
+    "https://github.com/laipeng668/packages@nginx": "2086ca3e74153b025852725cb57f75b30bb5888f"
+  }
+}

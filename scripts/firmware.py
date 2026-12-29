@@ -98,7 +98,7 @@ def target(config):
 def cache_keys(config, revisions):
     # ccache rechecks individual objects. Restoring staging requires an exact match.
     scope = [ENV[k] for k in ("RUNNER_OS", "RUNNER_ARCH", "REPO_URL", "REPO_BRANCH", "KERNEL_FILE",
-                              "EXPECTED_KERNEL", "FIRMWARE_TAG", "ARTIFACT_PREFIX")]
+                              "EXPECTED_KERNEL", "FIRMWARE_GROUP", "ARTIFACT_PREFIX")]
     scope += [target(config), ENV.get("ImageOS", "ubuntu24")]
     scope_hash = hashlib.sha256(json.dumps(scope).encode()).hexdigest()[:24]
     key = f"openwrt-v2-{ENV['ARTIFACT_PREFIX']}-{scope_hash}"
@@ -121,7 +121,7 @@ def build_keys(root, requested, disk_only):
     with open(ENV["GITHUB_OUTPUT"], "a") as out:
         for name, value in keys.items():
             print(f"{name}={value}", file=out)
-        print(f"artifact_name=firmware-{ENV['FIRMWARE_TAG']}-{ENV['ARTIFACT_PREFIX']}", file=out)
+        print(f"artifact_name=firmware-{ENV['FIRMWARE_GROUP']}-{ENV['ARTIFACT_PREFIX']}-a{ENV['GITHUB_RUN_ATTEMPT']}", file=out)
 
 
 def inventory(root, prefix):
@@ -154,7 +154,7 @@ def create_index(root, prefix, image_prefix, requested):
         if (root / name).is_file():
             (root / name).rename(root / f"{prefix}.{name}")
     info = {
-        "schema_version": 1, "tag": ENV["FIRMWARE_TAG"], "prefix": prefix, "image_prefix": image_prefix,
+        "schema_version": 2, "group": ENV["FIRMWARE_GROUP"], "prefix": prefix, "image_prefix": image_prefix,
         "kernel": kernel, "target": target(config), "lan_ip": default_ip(),
         "created_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "repository": project_url(), "commit": ENV["GITHUB_SHA"], "run_id": ENV["GITHUB_RUN_ID"],
@@ -163,18 +163,25 @@ def create_index(root, prefix, image_prefix, requested):
         "luci": sorted(set(re.findall(r"^(luci-app-[\w.+-]+)\s", manifest, re.MULTILINE))),
         "files": inventory(root, prefix),
     }
-    index = root / f"{prefix}.index.json"
-    index.write_text(json.dumps(info, indent=2, ensure_ascii=False) + "\n")
-    (root / f"{prefix}.sha256sums").write_text(sums(info, index))
+    write_index(root, info)
     return info
 
 
-def verify_index(root, prefix, tag):
+def write_index(root, info):
+    prefix = info["prefix"]
+    index = root / f"{prefix}.index.json"
+    index.write_text(json.dumps(info, indent=2, ensure_ascii=False) + "\n")
+    (root / f"{prefix}.sha256sums").write_text(sums(info, index))
+
+
+def verify_index(root, prefix, group):
     index = root / f"{prefix}.index.json"
     info = json.loads(index.read_text())
-    if (info["tag"], info["prefix"], info["commit"], info["run_id"], info["repository"]) != (
-            tag, prefix, ENV["GITHUB_SHA"], ENV["GITHUB_RUN_ID"], project_url()):
-        raise ValueError("Firmware belongs to a different workflow, tag or variant")
+    if (info["schema_version"], info["group"], info["prefix"], info["commit"], info["run_id"], info["repository"]) != (
+            2, group, prefix, ENV["GITHUB_SHA"], ENV["GITHUB_RUN_ID"], project_url()):
+        raise ValueError("Firmware belongs to a different workflow, group or variant")
+    if not 1 <= int(info["run_attempt"]) <= int(ENV["GITHUB_RUN_ATTEMPT"]):
+        raise ValueError("Firmware build attempt does not belong to this run")
     if info["files"] != inventory(root, prefix) or (root / f"{prefix}.sha256sums").read_text() != sums(info, index):
         raise ValueError("Firmware inventory or checksums changed in transit")
     return info

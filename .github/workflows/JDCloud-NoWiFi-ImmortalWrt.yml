@@ -18,7 +18,7 @@ jobs:
       repo_url: https://github.com/laipeng668/immortalwrt.git
       repo_branch: openwrt-25.12
       config_file: configs/JDCloud.NoWiFi.config
-      firmware_tag: JDCloud
+      firmware_group: JDCloud-NoWiFi-6.18
       kernel_file: kernel-6.18
       artifact_prefix: Arthur.Athena.Taiyi.NoWiFi
       manifest_file: immortalwrt-qualcommax-ipq60xx.manifest
