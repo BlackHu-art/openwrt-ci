@@ -170,6 +170,7 @@ jobs:
         SDK_CACHE_DIR: ${{ runner.temp }}/openwrt-sdk-cache
         SDK_METADATA_REFRESH: ${{ matrix.sdk_version == 'main' && 'true' || 'false' }}
         SDK_ROOT: ${{ runner.temp }}/openwrt-sdk
+        SDK_DOWNLOAD_TIMEOUT: ${{ matrix.sdk_version == 'main' && '5400' || '3600' }}
         SDK_SHA256: ${{ steps.sdk.outputs.sha256 }}
         SDK_URL: ${{ steps.sdk.outputs.url }}
       run: |

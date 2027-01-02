@@ -6,6 +6,12 @@ ROOT = Path(".github/workflows")
 
 
 class WorkflowTest(unittest.TestCase):
+    def test_snapshot_download_budget_only_applies_to_main(self):
+        workflow = (ROOT / "Build-Packages.yml").read_text()
+        self.assertIn("SDK_DOWNLOAD_TIMEOUT: ${{ matrix.sdk_version == 'main' && '5400' || '3600' }}", workflow)
+        self.assertIn("SDK_SHA256: ${{ steps.sdk.outputs.sha256 }}", workflow)
+        self.assertIn("SDK_URL: ${{ steps.sdk.outputs.url }}", workflow)
+
     def test_firmware_entrypoints(self):
         wrappers = [p for p in ROOT.glob("*-*.yml") if p.name.endswith(("-ImmortalWrt.yml", "-LibWrt.yml"))]
         self.assertEqual(len(wrappers), 7)

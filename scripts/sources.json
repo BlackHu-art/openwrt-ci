@@ -19,7 +19,7 @@
     "https://github.com/Openwrt-Passwall/openwrt-passwall-packages@main": "1d5eb4870e805bfac8a6ba22f88de62a1975de6f",
     "https://github.com/Openwrt-Passwall/openwrt-passwall@main": "1d248b9247e73462f8d692c3e2b812e9f0d9cf27",
     "https://github.com/eamonxg/luci-app-aurora-config@master": "a5299ce0144859f47683ec3bc40805bf616f534f",
-    "https://github.com/eamonxg/luci-theme-aurora@master": "1e0488f3e521e965a18e6ee7735085f01dd07019",
+    "https://github.com/eamonxg/luci-theme-aurora@master": "d297158b006d2cbfb5b31dd04c1a67c6fa0667a4",
     "https://github.com/gdy666/luci-app-lucky@main": "6a45642e369c70d8eb4ecb7aba092e2787d42dfb",
     "https://github.com/immortalwrt/luci@master": "d350e7c51abb1a82488bc9c90ba65e4c5604e8b9",
     "https://github.com/immortalwrt/packages@master": "2ae29a3b91592a597af54299b48e99dd47d888fd",

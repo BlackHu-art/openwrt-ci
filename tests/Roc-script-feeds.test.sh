@@ -12,7 +12,7 @@ mkdir -p \
   "$fake_bin" \
   "$openwrt_root/package/base-files/files/bin" \
   "$openwrt_root/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include" \
-  "$openwrt_root/feeds/luci/applications" \
+  "$openwrt_root/feeds/luci/applications/luci-app-wol" \
   "$openwrt_root/feeds/luci/themes" \
   "$openwrt_root/feeds/packages/lang" \
   "$openwrt_root/feeds/packages/net/aria2" \
@@ -22,7 +22,9 @@ mkdir -p \
 
 printf 'built-in aria2\n' > "$openwrt_root/feeds/packages/net/aria2/.built-in"
 printf 'built-in ariang\n' > "$openwrt_root/feeds/packages/net/ariang/.built-in"
-: > "$openwrt_root/.config"
+printf 'CONFIG_PACKAGE_luci-app-wol=y\n' > "$openwrt_root/.config"
+wol_file="$openwrt_root/feeds/luci/applications/luci-app-wol/Makefile"
+printf 'pinned WoL\n' > "$wol_file"
 
 printf "hostname='OpenWrt'\nlan) ipad=\${ipaddr:-\"192.168.1.1\"} ;;\n" > "$openwrt_root/package/base-files/files/bin/config_generate"
 printf "%s\n" "_('Firmware Version'), (L.isObject(boardinfo.release) ? boardinfo.release.description + ' / ' : '') + (luciversion || '')," \
@@ -80,6 +82,7 @@ chmod +x "$fake_bin/git"
   TEST_ROOT="$test_root" PATH="$fake_bin:$PATH" bash "$repo_root/scripts/Roc-script.sh" .config .config
 )
 [ -f "$test_root/checkout-failed" ]
+grep -Fxq 'pinned WoL' "$wol_file"
 [ -d "$openwrt_root/feeds/packages/lang/golang" ]
 [ "$(wc -l < "$openwrt_root/third-party-sources.txt")" -eq 2 ]
 

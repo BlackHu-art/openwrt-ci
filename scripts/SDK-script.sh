@@ -58,6 +58,7 @@ BUILD_INFO_FILE="$RUNNER_TEMP/package-BUILDINFO.json"
 COMPILE_TARGETS=()
 CONFIG_FILE_LIST=()
 SDK_PACKAGES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sdk_packages.py"
+SDK_RANGES="${SDK_PACKAGES%/*}/sdk_ranges.py"
 PACKAGE_PLAN="$RUNNER_TEMP/package-plan.json"
 REQUESTED_CONFIG="$RUNNER_TEMP/package-requested.config"
 COMPILE_FAILURE_COUNT=0
@@ -363,13 +364,32 @@ resolve_signed_sdk_metadata() (
   log "Resolve OpenWrt $OPENWRT_SDK_VERSION SDK for $OPENWRT_TARGET/$OPENWRT_SUBTARGET"
   dir="$(mktemp -d "$RUNNER_TEMP/openwrt-metadata.XXXXXX")" || return 1
   trap 'rm -rf -- "$dir"' EXIT
-  download_http_file "${base%/}/sha256sums" "$dir/sha256sums" || return 1
+  download_checksum_manifest "${base%/}/sha256sums" "$dir/sha256sums" || return 1
   download_http_file "${base%/}/sha256sums.asc" "$dir/sha256sums.asc" || return 1
   verify_openwrt_checksum_manifest "$dir/sha256sums" "$dir/sha256sums.asc" || return 1
   url="$(resolve_sdk_url "$base" "$dir/sha256sums")" || return 1
   sha="$(extract_sdk_checksum "$dir/sha256sums" "${url##*/}" "$base")" || return 1
   printf '%s\t%s\n' "$url" "$sha"
 )
+
+download_checksum_manifest() {
+  local url="$1" output="$2" remaining=240
+  if [[ "$url" == https://downloads.openwrt.org/snapshots/targets/*/sha256sums ]]; then
+    if [ -n "${SDK_DOWNLOAD_DEADLINE:-}" ]; then
+      remaining=$((SDK_DOWNLOAD_DEADLINE - SECONDS))
+      [ "$remaining" -gt 0 ] || return 1
+      [ "$remaining" -le 240 ] || remaining=240
+    fi
+    # Full snapshots can exceed 10 MB. Never share an unsigned partial manifest
+    # with a later resolution or let it reach the signature check.
+    if python3 "$SDK_RANGES" "$url" "$output.ranges" "$remaining" 60 6 1048576; then
+      mv "$output.ranges" "$output"
+      return
+    fi
+    rm -f "$output.ranges"
+  fi
+  download_http_file "$url" "$output"
+}
 
 prepare_sdk_metadata() {
   local attempt
@@ -480,6 +500,18 @@ download_sdk_archive() {
 
   validate_sdk_download_limits
   deadline="${SDK_DOWNLOAD_DEADLINE:-$((SECONDS + SDK_DOWNLOAD_TIMEOUT))}"
+  if [[ "$url" == https://downloads.openwrt.org/snapshots/targets/*/openwrt-sdk-*.tar.* ]]; then
+    remaining=$((deadline - SECONDS))
+    [ "$remaining" -gt 0 ] || return 1
+    # Keep the existing HTTP/1.1 resume fallback and the overall time budget.
+    # Only download_sdk may promote the checkpoint after verifying its digest.
+    request_timeout="$SDK_DOWNLOAD_REQUEST_TIMEOUT"
+    [ "$request_timeout" -le 180 ] || request_timeout=180
+    if python3 "$SDK_RANGES" "$url" "$partial" "$remaining" \
+      "$request_timeout" "$SDK_DOWNLOAD_RETRY_COUNT" 4194304; then
+      return 0
+    fi
+  fi
   for ((attempt = 1; attempt <= SDK_DOWNLOAD_RETRY_COUNT; attempt++)); do
     remaining=$((deadline - SECONDS))
     if [ "$remaining" -le 0 ]; then

@@ -146,7 +146,7 @@ if package_enabled adguardhome luci-app-adguardhome; then
   git_sparse_clone master https://github.com/kenzok8/openwrt-packages adguardhome luci-app-adguardhome
 fi
 
-# nginx & Go & DDNS & frp & UPnP & Wol
+# nginx & Go & DDNS & frp & UPnP
 rm -rf feeds/packages/lang/golang
 git_sparse_clone master https://github.com/laipeng668/packages lang/golang
 mv package/golang feeds/packages/lang/golang
@@ -201,10 +201,10 @@ if package_enabled luci-app-upnp; then
   mv package/luci-app-upnp feeds/luci/applications/luci-app-upnp
 fi
 
-if package_enabled luci-app-wol; then
-  rm -rf feeds/luci/applications/luci-app-wol
-  git_sparse_clone master https://github.com/immortalwrt/luci applications/luci-app-wol
-  mv package/luci-app-wol feeds/luci/applications/luci-app-wol
+# All profiles already pin the openwrt-25.12 LuCI feed. Keep its matching WoL app.
+if package_enabled luci-app-wol && [ ! -s feeds/luci/applications/luci-app-wol/Makefile ]; then
+  echo "Error: luci-app-wol is missing from the pinned LuCI feed" >&2
+  exit 1
 fi
 
 # Themes and standalone applications. A config application pulls in its theme as a dependency.

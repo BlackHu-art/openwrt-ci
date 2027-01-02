@@ -85,12 +85,15 @@ SDK 是用来单独编译软件包的工具集。独立包使用 OpenWrt SDK，�
 
 ## 下载和源码记录
 
+2027-01-02 复查了[第 45 次定时构建](https://github.com/BlackHu-art/openwrt-ci/actions/runs/53214900347)。主线 x86-64 的清单多次中断，aarch64 的 SDK 续传用完一小时仍未完成。两个任务均在编译前退出。本次按[上游网络唤醒修复](https://github.com/laipeng668/openwrt-ci-roc/commit/b7fc55068a70b0e52570e5fefdd82352f468b7f8)改用已锁定的 LuCI `openwrt-25.12` 软件源内置的 `luci-app-wol`，避免再次从主线替换。主题锁定到 [Aurora 1.4.5](https://github.com/eamonxg/luci-theme-aurora/commit/d297158b006d2cbfb5b31dd04c1a67c6fa0667a4)，修复表格提示框显示。保留现有导航、机型、内核和代理核心配置。
+
 2026-12-29 的锁定版本以[第 43 次全量构建](https://github.com/BlackHu-art/openwrt-ci/actions/runs/52123397055)的来源清单为基线。[PassWall 更新](https://github.com/Openwrt-Passwall/openwrt-passwall/compare/b1c329fd08f1fdb6e2779d9a50b19a17468624d5...1d248b9247e73462f8d692c3e2b812e9f0d9cf27)修复同地址端口节点匹配、访问控制和防火墙规则恢复。Mango-DVK 单独排除简繁两种翻译包，避免翻译包依赖把已经精简的主程序带回。未启用的 SingBox、视频图形组件更新留待相关配置需要时再评估。
 
 - [scripts/sources.json](../scripts/sources.json) 固定固件主仓库（`firmware`）、固件软件源（`feeds`）和定制仓库（`plugins`）的提交。每项用去掉 `.git` 的仓库地址和 `@分支` 区分，值为完整的 40 位提交号。启用新的可选插件前先补齐所需条目。更新时比较对应分支和已固定提交，核查设备定义、内核和补丁兼容性，记录采用修复的原因。变更随项目提交一同测试。
 - 独立软件包也使用锁定的定制仓库。SDK 本身仍按所选系列解析官方签名版本，内置官方软件源沿用各自 SDK 提供的版本。不同时间触发同一项目提交时，官方 SDK 和内置源可能不同。排查差异时同时核对 SDK 文件名和摘要。
 - 从 [OpenWrt 下载站](https://downloads.openwrt.org/) 获取版本信息，使用仓库[构建公钥](../keys)验证校验清单签名，从同一份清单取 SDK 文件名和摘要。主线快照变化时，重新解析整组信息。公钥变更时先核对 [官方密钥仓库](https://github.com/openwrt/keyring)。现有主指纹为 `8A8BC12F46B836C0F9CDB36F1D53D1877742E911`。
-- 元数据请求上限为 120 秒，失败可退回 HTTP/1.1。SDK 归档默认单次 1,800 秒、总预算 3,600 秒、每轮最多 12 次传输。对应参数依次是 `SDK_DOWNLOAD_REQUEST_TIMEOUT`、`SDK_DOWNLOAD_TIMEOUT`、`SDK_DOWNLOAD_RETRY_COUNT`。中断后可续传，文件名或摘要变化时重新下载。独立软件包流程不跨运行保存 SDK 缓存。
+- 官方主线快照优先分段下载。清单每段 1 MiB，SDK 每段 4 MiB，最多同时传 4 段。核对每段位置、文件总长度和版本标识（ETag）后按序拼接，中断时只补缺失的字节。清单分段阶段最多 240 秒，每次请求上限 60 秒。失败时丢弃不完整清单，回退到常规请求（单次 120 秒）。只有通过签名校验的清单才能用于选择 SDK。
+- SDK 归档分段请求上限为 180 秒，普通续传单次上限为 1,800 秒（`SDK_DOWNLOAD_REQUEST_TIMEOUT`）。不支持分段时退回普通续传。归档总预算（`SDK_DOWNLOAD_TIMEOUT`）在 Actions 主线任务中为 5,400 秒，稳定版及本地默认为 3,600 秒，含失败后重新解析清单的时间。每段或每轮普通续传最多尝试 12 次（`SDK_DOWNLOAD_RETRY_COUNT`）。文件名或摘要变化时重新下载，通过 SHA-256 校验后才解包。不跨运行保存 SDK 缓存。
 - 发布后用 `*.index.json`、`*.feeds.buildinfo` 和 `*.third-party-sources.txt` 分别核对固件主仓、软件源和定制仓库的实际提交。软件包的 `BUILDINFO.json` 记录实际配置摘要、SDK、第三方仓库和编译结果。需要追查具体取用哪些插件时，请查看 [SDK-script.sh](../scripts/SDK-script.sh) 和 [Roc-script.sh](../scripts/Roc-script.sh)。
 
 ## 问题定位
